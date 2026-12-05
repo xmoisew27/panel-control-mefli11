@@ -9,22 +9,22 @@ const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 export function getDefaultConfig() {
   return {
     twitch: {
-      channel: process.env.TWITCH_CHANNEL || '',
+      channel: process.env.TWITCH_CHANNEL || 'mefli11',
       botUsername: process.env.TWITCH_BOT_USERNAME || '',
       oauthToken: process.env.TWITCH_OAUTH_TOKEN || '',
     },
     youtube: {
-      channelHandle: process.env.YT_CHANNEL_HANDLE || '',
+      channelHandle: process.env.YT_CHANNEL_HANDLE || 'https://www.youtube.com/@mefli11',
       autoDetect: process.env.YT_AUTO_DETECT !== 'false',
       horizontalUrl: process.env.YT_HORIZONTAL_URL || '',
       verticalUrl: process.env.YT_VERTICAL_URL || '',
     },
     kick: {
-      channel: process.env.KICK_CHANNEL || '',
+      channel: process.env.KICK_CHANNEL || 'mefli11',
       chatroomId: process.env.KICK_CHATROOM_ID || '',
     },
     tiktok: {
-      username: process.env.TIKTOK_USERNAME || '',
+      username: process.env.TIKTOK_USERNAME || 'mefli11',
     },
     overlay: {
       theme: 'modern',

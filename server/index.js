@@ -9,7 +9,7 @@ import { discoverYouTubeLives } from './adapters/YouTubeAdapter.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 const PORT = Number(process.env.PORT || 7860);
-const ACCESS_PIN = (process.env.ACCESS_PIN || '').trim();
+const ACCESS_PIN = (process.env.ACCESS_PIN ?? '110400').trim();
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -31,7 +31,37 @@ app.get('/api/health', (_req, res) => {
     name: 'Panel de control Mefli11',
     uptime: Math.floor(process.uptime()),
     authRequired: Boolean(ACCESS_PIN),
+    channelAvatar: chatManager.channelAvatar,
   });
+});
+
+// TTS Proxy — Voz "Enrique" de Twitch (StreamElements / Amazon Polly)
+const ALLOWED_VOICES = new Set(['Enrique', 'Conchita', 'Lucia', 'Miguel', 'Mia', 'Sergio']);
+app.get('/api/tts', requireAuth, async (req, res) => {
+  const voice = ALLOWED_VOICES.has(req.query.voice) ? req.query.voice : 'Enrique';
+  const rawText = String(req.query.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+  if (!rawText) {
+    return res.status(400).json({ error: 'Texto vacío para TTS' });
+  }
+  try {
+    const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=${encodeURIComponent(voice)}&text=${encodeURIComponent(rawText)}`;
+    const upstream = await fetch(ttsUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'audio/mpeg, audio/*;q=0.9',
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `TTS upstream HTTP ${upstream.status}` });
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buf);
+  } catch (err) {
+    res.status(502).json({ error: `Error TTS: ${err.message}` });
+  }
 });
 
 // Verify PIN

@@ -10,6 +10,14 @@ const PLATFORM_LABELS = {
   tiktok: 'TIKTOK',
 };
 
+const PLATFORM_SVGS = {
+  twitch: '<svg class="plat-svg" viewBox="0 0 24 24" fill="#9146ff"><path d="M4.3 3L3 6.3v13.5h4.7V22l2.6-2.2h3.8L21 13V3H4.3zm14.8 9.2l-3.1 3.1h-4.7l-2.6 2.2v-2.2H6.1V4.9h13v7.3zm-3.1-4.8v4.3h-1.8V7.4h1.8zm-4.7 0v4.3H9.5V7.4h1.8z"/></svg>',
+  youtube_h: '<svg class="plat-svg" viewBox="0 0 24 24" fill="#ff2e2e"><rect x="2" y="5" width="20" height="14" rx="4"/><polygon points="10,9 16,12 10,15" fill="#fff"/></svg>',
+  youtube_v: '<svg class="plat-svg" viewBox="0 0 24 24" fill="#ff7a29"><rect x="6" y="2" width="12" height="20" rx="3.5"/><polygon points="10.5,9 15.5,12 10.5,15" fill="#fff"/></svg>',
+  kick: '<svg class="plat-svg" viewBox="0 0 24 24" fill="#53fc18"><path d="M4 3h6v6h2V6h2V3h6v6h-3v2h-2v2h2v2h3v6h-6v-3h-2v-3h-2v6H4V3z"/></svg>',
+  tiktok: '<svg class="plat-svg" viewBox="0 0 24 24" fill="#00f2ea"><path d="M16.6 5.8A4.8 4.8 0 0 1 15.5 3h-3.2v12.4a2.6 2.6 0 1 1-1.9-2.5V9.6a5.8 5.8 0 1 0 5.1 5.8V9.2a7.9 7.9 0 0 0 4.5 1.4V7.4a4.8 4.8 0 0 1-3.4-1.6z"/></svg>',
+};
+
 const BADGE_ICONS = {
   broadcaster: '👑',
   moderator: '🛡️',
@@ -33,8 +41,112 @@ const state = {
   searchQuery: '',
   autoScroll: true,
   ttsEnabled: false,
+  ttsQueue: [],
+  ttsPlaying: false,
+  ttsAudio: null,
   fontSize: Number(localStorage.getItem(STORAGE_FONT_KEY) || 14),
 };
+
+function applyChannelAvatar(url) {
+  if (!url) return;
+  for (const [imgId, fbId] of [
+    ['brandAvatarImg', 'brandAvatarFallback'],
+    ['pinAvatarImg', 'pinAvatarFallback'],
+  ]) {
+    const img = $(imgId);
+    const fb = $(fbId);
+    if (!img) continue;
+    img.onload = () => {
+      img.classList.remove('hidden');
+      fb?.classList.add('hidden');
+    };
+    img.onerror = () => {
+      img.classList.add('hidden');
+      fb?.classList.remove('hidden');
+    };
+    img.src = url;
+  }
+}
+
+// Cola de audio TTS con voz "Enrique" de Twitch (StreamElements / Amazon Polly)
+function enqueueEnriqueTts(text) {
+  const clean = String(text || '').replace(/https?:\/\/\S+/g, 'enlace').trim();
+  if (!clean) return;
+  if (state.ttsQueue.length > 8) state.ttsQueue.shift();
+  state.ttsQueue.push(clean.slice(0, 220));
+  if (!state.ttsPlaying) processTtsQueue();
+}
+
+async function processTtsQueue() {
+  if (!state.ttsEnabled || state.ttsQueue.length === 0) {
+    state.ttsPlaying = false;
+    $('btnTtsSkip')?.classList.add('hidden');
+    return;
+  }
+  state.ttsPlaying = true;
+  $('btnTtsSkip')?.classList.remove('hidden');
+  const nextText = state.ttsQueue.shift();
+
+  try {
+    const url = `/api/tts?voice=Enrique&text=${encodeURIComponent(nextText)}&pin=${encodeURIComponent(state.pin)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const audioUrl = URL.createObjectURL(blob);
+    const audio = new Audio(audioUrl);
+    state.ttsAudio = audio;
+    audio.onended = () => {
+      URL.revokeObjectURL(audioUrl);
+      state.ttsAudio = null;
+      processTtsQueue();
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(audioUrl);
+      state.ttsAudio = null;
+      speakBrowserFallback(nextText);
+    };
+    await audio.play();
+  } catch {
+    speakBrowserFallback(nextText);
+  }
+}
+
+function speakBrowserFallback(text) {
+  if (!state.ttsEnabled || !('speechSynthesis' in window)) {
+    processTtsQueue();
+    return;
+  }
+  try {
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'es-ES';
+    utter.rate = 1.08;
+    utter.onend = () => processTtsQueue();
+    utter.onerror = () => processTtsQueue();
+    window.speechSynthesis.speak(utter);
+  } catch {
+    processTtsQueue();
+  }
+}
+
+function stopCurrentTts(clearQueue = false) {
+  if (clearQueue) state.ttsQueue = [];
+  if (state.ttsAudio) {
+    try {
+      state.ttsAudio.pause();
+      state.ttsAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    state.ttsAudio = null;
+  }
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  if (clearQueue) {
+    state.ttsPlaying = false;
+    $('btnTtsSkip')?.classList.add('hidden');
+  } else {
+    processTtsQueue();
+  }
+}
 
 // DOM elements
 const $ = (id) => document.getElementById(id);
@@ -195,15 +307,8 @@ function appendMessage(msg) {
     }
   }
 
-  if (state.ttsEnabled && 'speechSynthesis' in window) {
-    try {
-      const utter = new SpeechSynthesisUtterance(`${msg.author} dice: ${msg.text}`);
-      utter.lang = 'es-ES';
-      utter.rate = 1.1;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // ignore TTS errors
-    }
+  if (state.ttsEnabled) {
+    enqueueEnriqueTts(`${msg.author} dice: ${msg.text}`);
   }
 }
 
@@ -249,6 +354,7 @@ function renderPlatforms() {
     card.innerHTML = `
       <div class="platform-card-top">
         <div class="platform-name">
+          ${PLATFORM_SVGS[id] || ''}
           <span class="dot ${dotClass}"></span>
           <span>${escapeHtml(st.label)}</span>
         </div>
@@ -454,6 +560,7 @@ function connectWS() {
       state.activity = d.activity || [];
       state.spotlight = d.spotlight || null;
       state.metrics = d.metrics || state.metrics;
+      if (d.channelAvatar) applyChannelAvatar(d.channelAvatar);
 
       renderPlatforms();
       renderAllMessages();
@@ -497,6 +604,11 @@ function connectWS() {
     if (packet.type === 'config_updated') {
       state.config = packet.data;
       syncQuickInputsFromConfig();
+      return;
+    }
+
+    if (packet.type === 'channel_avatar') {
+      applyChannelAvatar(packet.data);
       return;
     }
 
@@ -685,11 +797,17 @@ $('btnDemo').addEventListener('click', async () => {
 $('btnTts').addEventListener('click', () => {
   state.ttsEnabled = !state.ttsEnabled;
   const btn = $('btnTts');
-  btn.textContent = state.ttsEnabled ? '🔊 Voz: ON' : '🔇 Voz: OFF';
+  btn.textContent = state.ttsEnabled ? '🔊 Enrique: ON' : '🔇 Enrique: OFF';
   btn.classList.toggle('active-toggle', state.ttsEnabled);
-  if (!state.ttsEnabled && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+  if (state.ttsEnabled) {
+    enqueueEnriqueTts('Voz de Enrique activada para el panel de Mefli once.');
+  } else {
+    stopCurrentTts(true);
   }
+});
+
+$('btnTtsSkip')?.addEventListener('click', () => {
+  stopCurrentTts(false);
 });
 
 $('btnDockMode').addEventListener('click', () => {
@@ -757,6 +875,7 @@ $('settingsForm').addEventListener('submit', async (e) => {
 async function boot() {
   try {
     const health = await fetch('/api/health').then((r) => r.json());
+    if (health.channelAvatar) applyChannelAvatar(health.channelAvatar);
     if (health.authRequired && !state.pin) {
       openPinPrompt();
       return;

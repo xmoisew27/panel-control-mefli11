@@ -28,7 +28,11 @@
 
 html, body {
   height: 100%;
-  background: var(--bg);
+  background:
+    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(145, 70, 255, 0.16), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 85% -10%, rgba(255, 46, 46, 0.11), transparent 60%),
+    radial-gradient(ellipse 50% 40% at 50% 110%, rgba(83, 252, 24, 0.06), transparent 60%),
+    var(--bg);
   color: var(--text);
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   overflow: hidden;
@@ -36,14 +40,16 @@ html, body {
 
 /* Topbar */
 .topbar {
-  height: 60px;
-  padding: 0 18px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  height: 64px;
+  padding: 0 20px;
+  background: rgba(16, 19, 31, 0.82);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.35);
 }
 
 .topbar-left {
@@ -52,31 +58,84 @@ html, body {
   gap: 12px;
 }
 
-.brand-mark {
-  width: 38px;
-  height: 38px;
+.brand-avatar-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  padding: 2px;
+  background: linear-gradient(135deg, #9146ff, #6366f1, #ff2e2e, #53fc18);
+  box-shadow: 0 0 18px rgba(145, 70, 255, 0.4);
+  flex-shrink: 0;
+}
+
+.brand-avatar-wrap.large {
+  width: 74px;
+  height: 74px;
+  border-radius: 20px;
+  padding: 3px;
+  margin: 0 auto 14px;
+}
+
+.brand-avatar {
+  width: 100%;
+  height: 100%;
   border-radius: 10px;
-  background: linear-gradient(135deg, #6366f1, #9146ff, #ff2e2e);
+  object-fit: cover;
+  display: block;
+  background: #0d101b;
+}
+
+.brand-avatar-wrap.large .brand-avatar {
+  border-radius: 17px;
+}
+
+.brand-mark {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #1b1f33, #2a1e4d);
   display: grid;
   place-items: center;
   font-weight: 800;
   font-size: 14px;
   letter-spacing: -0.5px;
   color: #fff;
-  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.35);
 }
 
 .brand-mark.large {
-  width: 56px;
-  height: 56px;
-  font-size: 20px;
-  margin: 0 auto 12px;
+  border-radius: 17px;
+  font-size: 24px;
 }
 
 .brand-title {
-  font-size: 16px;
+  font-size: 16.5px;
   font-weight: 800;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.35px;
+}
+
+.brand-accent {
+  background: linear-gradient(90deg, #a78bfa, #38bdf8, #53fc18);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.tts-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stat-pill-live {
+  background: linear-gradient(135deg, rgba(145, 70, 255, 0.16), rgba(99, 102, 241, 0.08));
+  border-color: rgba(145, 70, 255, 0.35);
+}
+
+.plat-svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: inline-block;
 }
 
 .brand-sub {
@@ -125,9 +184,9 @@ html, body {
 
 /* Studio Grid */
 .studio-grid {
-  height: calc(100vh - 60px);
+  height: calc(100vh - 64px);
   display: grid;
-  grid-template-columns: 300px 1fr 310px;
+  grid-template-columns: 306px 1fr 316px;
   gap: 12px;
   padding: 12px;
 }
@@ -142,13 +201,15 @@ html, body {
 }
 
 .panel {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  background: rgba(18, 21, 33, 0.84);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
 }
 
 .sidebar-left,
@@ -476,13 +537,19 @@ input:focus, select:focus {
 
 .chat-msg {
   position: relative;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.02);
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.024);
   border: 1px solid transparent;
-  line-height: 1.45;
+  line-height: 1.48;
   word-wrap: break-word;
-  transition: background 0.12s;
+  transition: background 0.14s, border-color 0.14s;
+  animation: msgPop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes msgPop {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .chat-msg:hover {

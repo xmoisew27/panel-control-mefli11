@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { TwitchAdapter } from './adapters/TwitchAdapter.js';
-import { YouTubeAdapter, discoverYouTubeLives } from './adapters/YouTubeAdapter.js';
+import { YouTubeAdapter, discoverYouTubeLives, normalizeYouTubeChannel } from './adapters/YouTubeAdapter.js';
 import { KickAdapter } from './adapters/KickAdapter.js';
 import { TikTokAdapter } from './adapters/TikTokAdapter.js';
 import { loadConfig, saveConfig, sanitizeConfigForClient } from './configStore.js';
@@ -15,6 +15,7 @@ export class ChatManager extends EventEmitter {
     this.messages = [];
     this.activity = [];
     this.spotlight = null;
+    this.channelAvatar = null;
     this.messageTimestamps = [];
     this.messageCounts = {
       twitch: 0,
@@ -57,6 +58,65 @@ export class ChatManager extends EventEmitter {
     }
     await Promise.allSettled(tasks);
     this._setupYouTubeAutoWatcher();
+    this.refreshChannelAvatar().catch(() => {});
+  }
+
+  async refreshChannelAvatar() {
+    // 1. Try Twitch profile image first (fast & reliable)
+    const twChannel = this.adapters.twitch.cleanChannel(this.config.twitch?.channel);
+    if (twChannel) {
+      try {
+        const res = await fetch('https://gql.twitch.tv/gql', {
+          method: 'POST',
+          headers: {
+            'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            query: `query { user(login: "${twChannel.replace(/"/g, '')}") { profileImageURL(width: 150) } }`,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const url = json?.data?.user?.profileImageURL;
+          if (url) {
+            this.channelAvatar = url;
+            this.emit('broadcast', { type: 'channel_avatar', data: url });
+            return url;
+          }
+        }
+      } catch {
+        // fallback to YouTube
+      }
+    }
+
+    // 2. Fallback to YouTube channel og:image
+    const ytHandle = normalizeYouTubeChannel(this.config.youtube?.channelHandle);
+    if (ytHandle) {
+      try {
+        const res = await fetch(`https://www.youtube.com/${ytHandle}`, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            Cookie: 'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const html = await res.text();
+          const m = html.match(/<meta property="og:image" content="([^"]+)"/i);
+          if (m && m[1]) {
+            this.channelAvatar = m[1];
+            this.emit('broadcast', { type: 'channel_avatar', data: m[1] });
+            return m[1];
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return this.channelAvatar;
   }
 
   _setupYouTubeAutoWatcher() {
@@ -171,6 +231,7 @@ export class ChatManager extends EventEmitter {
       messages: this.messages.slice(-120),
       activity: this.activity.slice(0, 40),
       spotlight: this.spotlight,
+      channelAvatar: this.channelAvatar,
       metrics: this.getMetrics(),
     };
   }
@@ -251,6 +312,12 @@ export class ChatManager extends EventEmitter {
       this.config.youtube.autoDetect !== prev.youtube.autoDetect
     ) {
       this._setupYouTubeAutoWatcher();
+    }
+    if (
+      this.config.twitch.channel !== prev.twitch.channel ||
+      this.config.youtube.channelHandle !== prev.youtube.channelHandle
+    ) {
+      this.refreshChannelAvatar().catch(() => {});
     }
     this.emit('broadcast', { type: 'config_updated', data: sanitizeConfigForClient(this.config) });
     return this.getSnapshot();

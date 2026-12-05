@@ -13,12 +13,15 @@
   <!-- PIN Lock Screen -->
   <div id="pinOverlay" class="modal-backdrop hidden">
     <div class="pin-card">
-      <div class="brand-mark large">M11</div>
+      <div class="brand-avatar-wrap large">
+        <img id="pinAvatarImg" class="brand-avatar hidden" alt="Mefli11" />
+        <div id="pinAvatarFallback" class="brand-mark large">M11</div>
+      </div>
       <h2>Panel de control Mefli11</h2>
-      <p class="muted">Introduce el PIN de acceso para entrar al panel.</p>
+      <p class="muted">Introduce el PIN de acceso para entrar al estudio.</p>
       <form id="pinForm">
         <input type="password" id="pinInput" placeholder="PIN de acceso" autocomplete="current-password" required />
-        <button type="submit" class="btn btn-primary full">Entrar</button>
+        <button type="submit" class="btn btn-primary full">Entrar al Panel</button>
       </form>
       <p id="pinError" class="error-text hidden"></p>
     </div>
@@ -27,9 +30,12 @@
   <!-- Top Header -->
   <header class="topbar">
     <div class="topbar-left">
-      <div class="brand-mark">M11</div>
+      <div class="brand-avatar-wrap" title="Logo del canal Mefli11">
+        <img id="brandAvatarImg" class="brand-avatar hidden" alt="Mefli11" />
+        <div id="brandAvatarFallback" class="brand-mark">M11</div>
+      </div>
       <div>
-        <h1 class="brand-title">Panel de control Mefli11</h1>
+        <h1 class="brand-title">Panel de control <span class="brand-accent">Mefli11</span></h1>
         <div class="brand-sub">
           <span id="wsDot" class="dot dot-warn"></span>
           <span id="wsLabel">Conectando...</span>
@@ -38,16 +44,16 @@
     </div>
 
     <div class="topbar-stats">
-      <div class="stat-pill" title="Espectadores totales sumando plataformas activas">
-        <span class="stat-label">Viewers</span>
+      <div class="stat-pill stat-pill-live" title="Espectadores totales sumando plataformas activas">
+        <span class="stat-label">👁️ Viewers</span>
         <span id="totalViewers" class="stat-value">—</span>
       </div>
       <div class="stat-pill" title="Mensajes en el último minuto">
-        <span class="stat-label">Msg/min</span>
+        <span class="stat-label">💬 Msg/min</span>
         <span id="msgPerMin" class="stat-value">0</span>
       </div>
       <div class="stat-pill" title="Plataformas conectadas ahora mismo">
-        <span class="stat-label">Activas</span>
+        <span class="stat-label">📡 Activas</span>
         <span id="activeCount" class="stat-value">0/4</span>
       </div>
     </div>
@@ -56,9 +62,12 @@
       <button id="btnDemo" class="btn btn-ghost" title="Enviar mensajes de prueba de todas las plataformas">
         ⚡ Probar chat
       </button>
-      <button id="btnTts" class="btn btn-ghost" title="Leer mensajes en voz alta (TTS)">
-        🔇 Voz: OFF
-      </button>
+      <div class="tts-group">
+        <button id="btnTts" class="btn btn-ghost" title="Leer el chat en voz alta con la voz de Enrique (Twitch)">
+          🔇 Enrique: OFF
+        </button>
+        <button id="btnTtsSkip" class="icon-btn hidden" title="Saltar mensaje actual de voz">⏭️</button>
+      </div>
       <button id="btnDockMode" class="btn btn-ghost" title="Alternar modo compacto para usar como Panel de OBS">
         🗔 Modo Dock
       </button>
