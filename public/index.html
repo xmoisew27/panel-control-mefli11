@@ -84,27 +84,37 @@
       <div class="divider"></div>
 
       <div class="panel-header">
-        <h2>YouTube Dual Rápido</h2>
+        <h2>YouTube Automático</h2>
       </div>
       <div class="quick-yt">
         <div class="field">
-          <label for="quickYtH">YouTube Horizontal (16:9)</label>
+          <label for="quickYtChannel">URL del canal de YouTube (solo se pone 1 vez)</label>
           <div class="input-row">
-            <input id="quickYtH" type="text" placeholder="URL o ID del directo horizontal" />
-            <button id="btnConnectYtH" class="btn btn-sm btn-yt-h" title="Conectar YT Horizontal">OK</button>
+            <input id="quickYtChannel" type="text" placeholder="https://youtube.com/@Mefli11" />
+            <button id="btnAutoDiscoverYt" class="btn btn-sm btn-primary" title="Guardar canal y buscar directos Horizontal + Vertical">🔍</button>
           </div>
         </div>
-        <div class="field">
-          <label for="quickYtV">YouTube Vertical (9:16 / Shorts)</label>
-          <div class="input-row">
-            <input id="quickYtV" type="text" placeholder="URL o ID del directo vertical" />
-            <button id="btnConnectYtV" class="btn btn-sm btn-yt-v" title="Conectar YT Vertical">OK</button>
+        <p id="discoverFeedback" class="helper-text">Detecta automáticamente cada 45 s qué directo es Horizontal (16:9) y cuál es Vertical (9:16).</p>
+
+        <details style="margin-top:4px;">
+          <summary class="helper-text" style="cursor:pointer; user-select:none;">▸ Enlaces manuales (solo si quieres forzarlos)</summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+            <div class="field">
+              <label for="quickYtH">YouTube Horizontal (16:9)</label>
+              <div class="input-row">
+                <input id="quickYtH" type="text" placeholder="URL o ID del directo horizontal" />
+                <button id="btnConnectYtH" class="btn btn-sm btn-yt-h" title="Conectar YT Horizontal">OK</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="quickYtV">YouTube Vertical (9:16 / Shorts)</label>
+              <div class="input-row">
+                <input id="quickYtV" type="text" placeholder="URL o ID del directo vertical" />
+                <button id="btnConnectYtV" class="btn btn-sm btn-yt-v" title="Conectar YT Vertical">OK</button>
+              </div>
+            </div>
           </div>
-        </div>
-        <button id="btnAutoDiscoverYt" class="btn btn-ghost full btn-sm">
-          🔍 Auto-detectar ambos directos YT
-        </button>
-        <p id="discoverFeedback" class="helper-text hidden"></p>
+        </details>
       </div>
 
       <div class="divider"></div>
@@ -226,22 +236,26 @@
 
         <!-- YouTube Horizontal + Vertical -->
         <div class="settings-group">
-          <div class="settings-group-title"><span class="plat-tag plat-youtube_h">YOUTUBE DUAL</span> Horizontal + Vertical simultáneos</div>
+          <div class="settings-group-title"><span class="plat-tag plat-youtube_h">YOUTUBE DUAL</span> Automático (Horizontal + Vertical)</div>
           <div class="field">
-            <label for="cfgYtHandle">@Canal de YouTube (para auto-detectar ambos directos)</label>
-            <input id="cfgYtHandle" type="text" placeholder="ej: @Mefli11" />
+            <label for="cfgYtHandle">URL del canal de YouTube (detecta solo Horizontal 16:9 y Vertical 9:16)</label>
+            <input id="cfgYtHandle" type="text" placeholder="https://www.youtube.com/@Mefli11" />
           </div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+            <input id="cfgYtAutoDetect" type="checkbox" checked />
+            <span>Detectar y conectar ambos directos automáticamente en segundo plano (cada 45 s)</span>
+          </label>
           <div class="grid-2">
             <div class="field">
-              <label for="cfgYtH">URL / ID Directo Horizontal (16:9)</label>
-              <input id="cfgYtH" type="text" placeholder="https://youtube.com/watch?v=..." />
+              <label for="cfgYtH">Manual Horizontal (opcional)</label>
+              <input id="cfgYtH" type="text" placeholder="Se rellena solo al detectar" />
             </div>
             <div class="field">
-              <label for="cfgYtV">URL / ID Directo Vertical (9:16 / Shorts)</label>
-              <input id="cfgYtV" type="text" placeholder="https://youtube.com/shorts/... o /live/..." />
+              <label for="cfgYtV">Manual Vertical (opcional)</label>
+              <input id="cfgYtV" type="text" placeholder="Se rellena solo al detectar" />
             </div>
           </div>
-          <p class="helper-text">Sin límites de cuota de API: puedes conectar los dos directos de YouTube a la vez sin cortes.</p>
+          <p class="helper-text">Sin límites de cuota de API: lee las dimensiones reales de cada directo para saber automáticamente cuál es horizontal y cuál es vertical.</p>
         </div>
 
         <!-- Kick -->

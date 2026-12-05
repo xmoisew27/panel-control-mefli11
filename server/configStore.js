@@ -15,6 +15,7 @@ export function getDefaultConfig() {
     },
     youtube: {
       channelHandle: process.env.YT_CHANNEL_HANDLE || '',
+      autoDetect: process.env.YT_AUTO_DETECT !== 'false',
       horizontalUrl: process.env.YT_HORIZONTAL_URL || '',
       verticalUrl: process.env.YT_VERTICAL_URL || '',
     },
@@ -73,6 +74,7 @@ export function sanitizeConfigForClient(config) {
     },
     youtube: {
       channelHandle: config.youtube?.channelHandle || '',
+      autoDetect: config.youtube?.autoDetect !== false,
       horizontalUrl: config.youtube?.horizontalUrl || '',
       verticalUrl: config.youtube?.verticalUrl || '',
     },

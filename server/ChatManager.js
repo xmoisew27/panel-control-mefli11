@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { TwitchAdapter } from './adapters/TwitchAdapter.js';
-import { YouTubeAdapter } from './adapters/YouTubeAdapter.js';
+import { YouTubeAdapter, discoverYouTubeLives } from './adapters/YouTubeAdapter.js';
 import { KickAdapter } from './adapters/KickAdapter.js';
 import { TikTokAdapter } from './adapters/TikTokAdapter.js';
 import { loadConfig, saveConfig, sanitizeConfigForClient } from './configStore.js';
@@ -31,6 +31,8 @@ export class ChatManager extends EventEmitter {
       kick: new KickAdapter(),
       tiktok: new TikTokAdapter(),
     };
+    this.ytAutoTimer = null;
+    this.ytSyncInFlight = false;
 
     for (const adapter of Object.values(this.adapters)) {
       adapter.on('message', (msg) => this._onMessage(msg));
@@ -54,6 +56,54 @@ export class ChatManager extends EventEmitter {
       tasks.push(this.adapters.kick.connect(this.config.kick));
     }
     await Promise.allSettled(tasks);
+    this._setupYouTubeAutoWatcher();
+  }
+
+  _setupYouTubeAutoWatcher() {
+    if (this.ytAutoTimer) {
+      clearInterval(this.ytAutoTimer);
+      this.ytAutoTimer = null;
+    }
+    if (this.config.youtube?.channelHandle && this.config.youtube?.autoDetect !== false) {
+      this.syncYouTubeAutoDetect().catch(() => {});
+      this.ytAutoTimer = setInterval(() => {
+        this.syncYouTubeAutoDetect().catch(() => {});
+      }, 45_000);
+    }
+  }
+
+  async syncYouTubeAutoDetect(overrideChannel = null) {
+    const channel = (overrideChannel || this.config.youtube?.channelHandle || '').trim();
+    if (!channel || this.ytSyncInFlight) return { channel, lives: [], connected: {} };
+
+    this.ytSyncInFlight = true;
+    try {
+      const lives = await discoverYouTubeLives(channel);
+      const horiz = lives.find((l) => l.orientation === 'horizontal') || null;
+      const vert = lives.find((l) => l.orientation === 'vertical') || null;
+      const connected = {};
+
+      if (horiz && (this.adapters.youtube_h.videoId !== horiz.videoId || this.adapters.youtube_h.status !== 'connected')) {
+        this.config.youtube.horizontalUrl = horiz.url;
+        await this.adapters.youtube_h.connect({ url: horiz.url });
+        connected.horizontal = horiz;
+      }
+
+      if (vert && (this.adapters.youtube_v.videoId !== vert.videoId || this.adapters.youtube_v.status !== 'connected')) {
+        this.config.youtube.verticalUrl = vert.url;
+        await this.adapters.youtube_v.connect({ url: vert.url });
+        connected.vertical = vert;
+      }
+
+      if (connected.horizontal || connected.vertical) {
+        saveConfig(this.config);
+        this.emit('broadcast', { type: 'config_updated', data: sanitizeConfigForClient(this.config) });
+      }
+
+      return { channel, lives, connected };
+    } finally {
+      this.ytSyncInFlight = false;
+    }
   }
 
   _onMessage(msg) {
@@ -143,6 +193,7 @@ export class ChatManager extends EventEmitter {
       this.config.youtube = {
         ...this.config.youtube,
         channelHandle: partial.youtube.channelHandle !== undefined ? partial.youtube.channelHandle.trim() : this.config.youtube.channelHandle,
+        autoDetect: partial.youtube.autoDetect !== undefined ? Boolean(partial.youtube.autoDetect) : this.config.youtube.autoDetect,
         horizontalUrl: partial.youtube.horizontalUrl !== undefined ? partial.youtube.horizontalUrl.trim() : this.config.youtube.horizontalUrl,
         verticalUrl: partial.youtube.verticalUrl !== undefined ? partial.youtube.verticalUrl.trim() : this.config.youtube.verticalUrl,
       };
@@ -195,6 +246,12 @@ export class ChatManager extends EventEmitter {
     }
 
     await Promise.allSettled(reconnects);
+    if (
+      this.config.youtube.channelHandle !== prev.youtube.channelHandle ||
+      this.config.youtube.autoDetect !== prev.youtube.autoDetect
+    ) {
+      this._setupYouTubeAutoWatcher();
+    }
     this.emit('broadcast', { type: 'config_updated', data: sanitizeConfigForClient(this.config) });
     return this.getSnapshot();
   }

@@ -90,12 +90,15 @@ app.post('/api/adapters/:id/disconnect', requireAuth, async (req, res) => {
 
 app.post('/api/youtube/discover', requireAuth, async (req, res) => {
   try {
-    const channel = req.body?.channel || chatManager.config.youtube?.channelHandle;
+    const channel = (req.body?.channel || chatManager.config.youtube?.channelHandle || '').trim();
     if (!channel) {
-      return res.status(400).json({ error: 'Indica el @canal de YouTube para buscar directos activos.' });
+      return res.status(400).json({ error: 'Indica la URL o @canal de YouTube para buscar directos activos.' });
     }
-    const lives = await discoverYouTubeLives(channel);
-    res.json({ channel, lives });
+    if (req.body?.saveChannel && channel !== chatManager.config.youtube?.channelHandle) {
+      await chatManager.updateConfig({ youtube: { channelHandle: channel, autoDetect: true } });
+    }
+    const result = await chatManager.syncYouTubeAutoDetect(channel);
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message || 'No se pudieron detectar directos de YouTube.' });
   }

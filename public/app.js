@@ -338,6 +338,7 @@ function updateMetricsUI() {
 
 function syncQuickInputsFromConfig() {
   if (!state.config) return;
+  if ($('quickYtChannel')) $('quickYtChannel').value = state.config.youtube?.channelHandle || '';
   $('quickYtH').value = state.config.youtube?.horizontalUrl || '';
   $('quickYtV').value = state.config.youtube?.verticalUrl || '';
 }
@@ -352,6 +353,7 @@ function populateSettingsForm() {
     : 'Sin token OAuth (lectura de chat activa sin necesidad de token).';
 
   $('cfgYtHandle').value = c.youtube?.channelHandle || '';
+  if ($('cfgYtAutoDetect')) $('cfgYtAutoDetect').checked = c.youtube?.autoDetect !== false;
   $('cfgYtH').value = c.youtube?.horizontalUrl || '';
   $('cfgYtV').value = c.youtube?.verticalUrl || '';
 
@@ -395,6 +397,7 @@ async function setSpotlight(messageId) {
 async function maybeRestoreLocalConfig(serverConfig) {
   const isEmptyServer =
     !serverConfig.twitch?.channel &&
+    !serverConfig.youtube?.channelHandle &&
     !serverConfig.youtube?.horizontalUrl &&
     !serverConfig.youtube?.verticalUrl &&
     !serverConfig.kick?.channel &&
@@ -406,7 +409,7 @@ async function maybeRestoreLocalConfig(serverConfig) {
 
   try {
     const saved = JSON.parse(raw);
-    if (saved && (saved.twitch?.channel || saved.kick?.channel || saved.youtube?.horizontalUrl || saved.youtube?.verticalUrl)) {
+    if (saved && (saved.twitch?.channel || saved.kick?.channel || saved.youtube?.channelHandle || saved.youtube?.horizontalUrl || saved.youtube?.verticalUrl)) {
       await api('/api/config', { method: 'POST', body: JSON.stringify(saved) });
       showToast('Canales restaurados automáticamente desde tu navegador');
     }
@@ -607,13 +610,13 @@ $('btnConnectYtV').addEventListener('click', async () => {
   }
 });
 
-// Auto-discover both YouTube lives
+// Auto-discover both YouTube lives from channel URL
 $('btnAutoDiscoverYt').addEventListener('click', async () => {
   const fb = $('discoverFeedback');
-  const handle = state.config?.youtube?.channelHandle;
+  const handle = ($('quickYtChannel')?.value || state.config?.youtube?.channelHandle || '').trim();
   if (!handle) {
-    showToast('Primero pon tu @canal de YouTube en Canales y Ajustes');
-    openSettings();
+    showToast('Pega primero la URL del canal de YouTube (ej: https://youtube.com/@Mefli11)');
+    $('quickYtChannel')?.focus();
     return;
   }
   fb.textContent = `Buscando directos activos en ${handle}...`;
@@ -622,27 +625,18 @@ $('btnAutoDiscoverYt').addEventListener('click', async () => {
   try {
     const { lives } = await api('/api/youtube/discover', {
       method: 'POST',
-      body: JSON.stringify({ channel: handle }),
+      body: JSON.stringify({ channel: handle, saveChannel: true }),
     });
     if (!lives || lives.length === 0) {
-      fb.textContent = 'No se detectaron directos activos ahora mismo. Puedes pegar los enlaces manualmente arriba.';
+      fb.textContent = 'Canal guardado. No hay directos activos ahora mismo — seguirá comprobando cada 45 s automáticamente.';
       return;
     }
 
-    const vert = lives.find((l) => l.orientationHint === 'vertical') || lives[1] || null;
-    const horiz = lives.find((l) => l !== vert) || lives[0] || null;
-
-    const payload = { youtube: {} };
-    if (horiz) {
-      $('quickYtH').value = horiz.url;
-      payload.youtube.horizontalUrl = horiz.url;
-    }
-    if (vert) {
-      $('quickYtV').value = vert.url;
-      payload.youtube.verticalUrl = vert.url;
-    }
-    await api('/api/config', { method: 'POST', body: JSON.stringify(payload) });
-    fb.textContent = `✅ Detectados ${lives.length} directo(s) y conectados automáticamente.`;
+    const summary = lives
+      .map((l) => `${l.orientation === 'vertical' ? 'Vertical (9:16)' : 'Horizontal (16:9)'}`)
+      .join(' + ');
+    fb.textContent = `✅ Conectado automáticamente: ${summary}.`;
+    showToast(`YouTube conectado: ${summary}`);
   } catch (err) {
     fb.textContent = `Error: ${err.message}`;
   }
@@ -729,6 +723,7 @@ $('settingsForm').addEventListener('submit', async (e) => {
     },
     youtube: {
       channelHandle: $('cfgYtHandle').value.trim(),
+      autoDetect: $('cfgYtAutoDetect') ? $('cfgYtAutoDetect').checked : true,
       horizontalUrl: $('cfgYtH').value.trim(),
       verticalUrl: $('cfgYtV').value.trim(),
     },
