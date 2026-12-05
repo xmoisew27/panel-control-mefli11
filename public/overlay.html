@@ -12,10 +12,13 @@
     html, body {
       height: 100%;
       width: 100%;
-      background: transparent !important;
+      background: #272a33;
       overflow: hidden;
       font-family: 'Inter', system-ui, sans-serif;
       color: #fff;
+    }
+    html.transparent, body.transparent {
+      background: transparent !important;
     }
     #feed {
       height: 100%;
@@ -105,6 +108,10 @@
   <div id="feed"></div>
   <script>
     const params = new URLSearchParams(location.search);
+    if (params.get('transparent') === '1') {
+      document.documentElement.classList.add('transparent');
+      document.body.classList.add('transparent');
+    }
     const FONT_SIZE = Number(params.get('size') || 16);
     const MAX_MSGS = Number(params.get('max') || 12);
     const FADE_SEC = Number(params.get('fade') || 0);
