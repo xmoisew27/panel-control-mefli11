@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel de control Mefli11</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- PIN Lock Screen -->
+  <div id="pinOverlay" class="modal-backdrop hidden">
+    <div class="pin-card">
+      <div class="brand-mark large">M11</div>
+      <h2>Panel de control Mefli11</h2>
+      <p class="muted">Introduce el PIN de acceso para entrar al panel.</p>
+      <form id="pinForm">
+        <input type="password" id="pinInput" placeholder="PIN de acceso" autocomplete="current-password" required />
+        <button type="submit" class="btn btn-primary full">Entrar</button>
+      </form>
+      <p id="pinError" class="error-text hidden"></p>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-mark">M11</div>
+      <div>
+        <h1 class="brand-title">Panel de control Mefli11</h1>
+        <div class="brand-sub">
+          <span id="wsDot" class="dot dot-warn"></span>
+          <span id="wsLabel">Conectando...</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-stats">
+      <div class="stat-pill" title="Espectadores totales sumando plataformas activas">
+        <span class="stat-label">Viewers</span>
+        <span id="totalViewers" class="stat-value">—</span>
+      </div>
+      <div class="stat-pill" title="Mensajes en el último minuto">
+        <span class="stat-label">Msg/min</span>
+        <span id="msgPerMin" class="stat-value">0</span>
+      </div>
+      <div class="stat-pill" title="Plataformas conectadas ahora mismo">
+        <span class="stat-label">Activas</span>
+        <span id="activeCount" class="stat-value">0/4</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnDemo" class="btn btn-ghost" title="Enviar mensajes de prueba de todas las plataformas">
+        ⚡ Probar chat
+      </button>
+      <button id="btnTts" class="btn btn-ghost" title="Leer mensajes en voz alta (TTS)">
+        🔇 Voz: OFF
+      </button>
+      <button id="btnDockMode" class="btn btn-ghost" title="Alternar modo compacto para usar como Panel de OBS">
+        🗔 Modo Dock
+      </button>
+      <button id="btnSettings" class="btn btn-primary">
+        ⚙️ Canales y Ajustes
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Studio Grid -->
+  <main id="studioGrid" class="studio-grid">
+    <!-- Left Sidebar: Platforms & Quick Connect & OBS Links -->
+    <aside class="panel sidebar-left">
+      <div class="panel-header">
+        <h2>Plataformas</h2>
+        <button id="btnQuickSettings" class="icon-btn" title="Configurar canales">✏️</button>
+      </div>
+
+      <div id="platformCards" class="platform-list">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="panel-header">
+        <h2>YouTube Dual Rápido</h2>
+      </div>
+      <div class="quick-yt">
+        <div class="field">
+          <label for="quickYtH">YouTube Horizontal (16:9)</label>
+          <div class="input-row">
+            <input id="quickYtH" type="text" placeholder="URL o ID del directo horizontal" />
+            <button id="btnConnectYtH" class="btn btn-sm btn-yt-h" title="Conectar YT Horizontal">OK</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="quickYtV">YouTube Vertical (9:16 / Shorts)</label>
+          <div class="input-row">
+            <input id="quickYtV" type="text" placeholder="URL o ID del directo vertical" />
+            <button id="btnConnectYtV" class="btn btn-sm btn-yt-v" title="Conectar YT Vertical">OK</button>
+          </div>
+        </div>
+        <button id="btnAutoDiscoverYt" class="btn btn-ghost full btn-sm">
+          🔍 Auto-detectar ambos directos YT
+        </button>
+        <p id="discoverFeedback" class="helper-text hidden"></p>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="panel-header">
+        <h2>Overlays para OBS</h2>
+      </div>
+      <div class="obs-links">
+        <div class="obs-card">
+          <div class="obs-card-title">💬 Chat en pantalla</div>
+          <p class="helper-text">Añade como Fuente de Navegador en OBS (420×650).</p>
+          <div class="obs-actions">
+            <button id="btnCopyOverlay" class="btn btn-sm btn-primary">Copiar URL</button>
+            <a href="/overlay" target="_blank" class="btn btn-sm btn-ghost">Abrir</a>
+          </div>
+        </div>
+        <div class="obs-card">
+          <div class="obs-card-title">⭐ Mensaje destacado</div>
+          <p class="helper-text">Muestra en grande el mensaje que marques con ⭐ (800×240).</p>
+          <div class="obs-actions">
+            <button id="btnCopySpotlight" class="btn btn-sm btn-primary">Copiar URL</button>
+            <a href="/spotlight" target="_blank" class="btn btn-sm btn-ghost">Abrir</a>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Unified Live Chat -->
+    <section class="panel chat-column">
+      <div class="chat-toolbar">
+        <div class="filter-chips" id="filterChips">
+          <button class="chip active" data-filter="all">Todos</button>
+          <button class="chip chip-twitch" data-filter="twitch">Twitch <span class="chip-count" data-count="twitch">0</span></button>
+          <button class="chip chip-yt-h" data-filter="youtube_h">YT H <span class="chip-count" data-count="youtube_h">0</span></button>
+          <button class="chip chip-yt-v" data-filter="youtube_v">YT V <span class="chip-count" data-count="youtube_v">0</span></button>
+          <button class="chip chip-kick" data-filter="kick">Kick <span class="chip-count" data-count="kick">0</span></button>
+        </div>
+
+        <div class="chat-tools">
+          <input id="chatSearch" type="search" placeholder="Buscar mensaje o usuario..." class="search-input" />
+          <button id="btnFontDown" class="icon-btn" title="Reducir tamaño de letra">A-</button>
+          <button id="btnFontUp" class="icon-btn" title="Aumentar tamaño de letra">A+</button>
+          <button id="btnClearChat" class="icon-btn" title="Limpiar chat en pantalla">🗑️</button>
+        </div>
+      </div>
+
+      <div id="chatFeed" class="chat-feed">
+        <div class="empty-state" id="chatEmpty">
+          <div class="empty-icon">💬</div>
+          <h3>Listo para recibir el chat</h3>
+          <p>Conecta tus canales en <strong>Canales y Ajustes</strong> o pulsa <strong>⚡ Probar chat</strong> para ver cómo se ve todo en directo.</p>
+        </div>
+      </div>
+
+      <button id="btnScrollBottom" class="scroll-pill hidden">
+        ↓ Nuevos mensajes — Ir al final
+      </button>
+
+      <!-- Reply Composer -->
+      <form id="replyForm" class="reply-bar">
+        <select id="replyTarget" title="Plataforma destino">
+          <option value="twitch">Twitch</option>
+          <option value="all">Todas (con envío)</option>
+        </select>
+        <input id="replyInput" type="text" placeholder="Escribe un mensaje para responder al chat..." autocomplete="off" />
+        <button type="submit" class="btn btn-primary">Enviar</button>
+      </form>
+    </section>
+
+    <!-- Right Sidebar: Spotlight & Activity Feed -->
+    <aside class="panel sidebar-right">
+      <div class="panel-header">
+        <h2>⭐ Destacado en OBS</h2>
+        <button id="btnClearSpotlight" class="btn btn-sm btn-ghost hidden">Quitar</button>
+      </div>
+      <div id="spotlightPreview" class="spotlight-box">
+        <p class="helper-text">Haz clic en la ⭐ de cualquier mensaje del chat para mostrarlo en grande en OBS.</p>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="panel-header">
+        <h2>Actividad y Alertas</h2>
+        <span class="badge-pill">Subs · SuperChats · Raids</span>
+      </div>
+      <div id="activityFeed" class="activity-feed">
+        <p class="helper-text center">Sin eventos recientes todavía.</p>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>⚙️ Configuración de Canales — Mefli11</h2>
+        <button id="btnCloseSettings" class="icon-btn">✕</button>
+      </div>
+      <form id="settingsForm" class="modal-body">
+        <!-- Twitch -->
+        <div class="settings-group">
+          <div class="settings-group-title"><span class="plat-tag plat-twitch">TWITCH</span> Canal de Twitch</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfgTwitchChannel">Usuario / Canal de Twitch</label>
+              <input id="cfgTwitchChannel" type="text" placeholder="ej: mefli11" />
+            </div>
+            <div class="field">
+              <label for="cfgTwitchBot">Tu usuario para responder (opcional)</label>
+              <input id="cfgTwitchBot" type="text" placeholder="ej: mefli11" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="cfgTwitchOauth">OAuth Token de Twitch (opcional, solo para enviar mensajes desde aquí)</label>
+            <input id="cfgTwitchOauth" type="password" placeholder="oauth:xxxxxxxx (déjalo vacío si solo quieres leer)" />
+            <span id="oauthStatus" class="helper-text"></span>
+          </div>
+        </div>
+
+        <!-- YouTube Horizontal + Vertical -->
+        <div class="settings-group">
+          <div class="settings-group-title"><span class="plat-tag plat-youtube_h">YOUTUBE DUAL</span> Horizontal + Vertical simultáneos</div>
+          <div class="field">
+            <label for="cfgYtHandle">@Canal de YouTube (para auto-detectar ambos directos)</label>
+            <input id="cfgYtHandle" type="text" placeholder="ej: @Mefli11" />
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfgYtH">URL / ID Directo Horizontal (16:9)</label>
+              <input id="cfgYtH" type="text" placeholder="https://youtube.com/watch?v=..." />
+            </div>
+            <div class="field">
+              <label for="cfgYtV">URL / ID Directo Vertical (9:16 / Shorts)</label>
+              <input id="cfgYtV" type="text" placeholder="https://youtube.com/shorts/... o /live/..." />
+            </div>
+          </div>
+          <p class="helper-text">Sin límites de cuota de API: puedes conectar los dos directos de YouTube a la vez sin cortes.</p>
+        </div>
+
+        <!-- Kick -->
+        <div class="settings-group">
+          <div class="settings-group-title"><span class="plat-tag plat-kick">KICK</span> Canal de Kick</div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfgKickChannel">Usuario / Canal de Kick</label>
+              <input id="cfgKickChannel" type="text" placeholder="ej: mefli11" />
+            </div>
+            <div class="field">
+              <label for="cfgKickChatroom">Chatroom ID (opcional, respaldo si Cloudflare bloquea)</label>
+              <input id="cfgKickChatroom" type="text" placeholder="ej: 12345678" />
+            </div>
+          </div>
+          <p class="helper-text">
+            Truco si Kick pide Chatroom ID: abre <code>kick.com/api/v2/channels/TU_CANAL</code> en tu navegador y copia el número de <code>"chatroom":{"id": ...}</code>.
+          </p>
+        </div>
+
+        <!-- TikTok (Future) -->
+        <div class="settings-group muted-group">
+          <div class="settings-group-title"><span class="plat-tag plat-tiktok">TIKTOK</span> Próximamente</div>
+          <div class="field">
+            <label for="cfgTiktokUser">Usuario de TikTok (reservado para cuando tengas el permiso)</label>
+            <input id="cfgTiktokUser" type="text" placeholder="@mefli11" />
+          </div>
+          <p class="helper-text">El conector de TikTok ya está integrado en la arquitectura y se activará en cuanto tengas el permiso de TikTok Live.</p>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btnCancelSettings" class="btn btn-ghost">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar y Conectar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

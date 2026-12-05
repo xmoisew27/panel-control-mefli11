@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBS Chat Overlay — Mefli11</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+      color: #fff;
+    }
+    #feed {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px;
+    }
+    .msg {
+      background: rgba(12, 15, 25, 0.84);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-left: 4px solid #6366f1;
+      border-radius: 12px;
+      padding: 9px 13px;
+      line-height: 1.4;
+      word-wrap: break-word;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      animation: slideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+      transition: opacity 0.4s ease;
+    }
+    .msg.fade-out { opacity: 0; }
+    .msg[data-src="twitch"] { border-left-color: #9146ff; }
+    .msg[data-src="youtube_h"] { border-left-color: #ff2e2e; }
+    .msg[data-src="youtube_v"] { border-left-color: #ff7a29; }
+    .msg[data-src="kick"] { border-left-color: #53fc18; }
+    .msg[data-src="tiktok"] { border-left-color: #00f2ea; }
+
+    .msg.hl-superchat {
+      background: linear-gradient(135deg, rgba(217, 119, 6, 0.92), rgba(146, 64, 14, 0.92));
+      border-color: rgba(251, 191, 36, 0.8);
+    }
+    .msg.hl-sub, .msg.hl-gift {
+      background: linear-gradient(135deg, rgba(124, 58, 237, 0.9), rgba(76, 29, 149, 0.9));
+      border-color: rgba(196, 181, 253, 0.7);
+    }
+    .msg.hl-bits {
+      background: linear-gradient(135deg, rgba(2, 132, 199, 0.9), rgba(12, 74, 110, 0.9));
+      border-color: rgba(125, 211, 252, 0.7);
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 0.68em;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 5px;
+      margin-right: 6px;
+      vertical-align: middle;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .tag-twitch { background: #9146ff; color: #fff; }
+    .tag-youtube_h { background: #ff2e2e; color: #fff; }
+    .tag-youtube_v { background: #ff7a29; color: #fff; }
+    .tag-kick { background: #53fc18; color: #091405; }
+    .tag-tiktok { background: #00f2ea; color: #051314; }
+
+    .author {
+      font-weight: 800;
+      margin-right: 6px;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+    }
+    .amount {
+      display: inline-block;
+      background: rgba(0, 0, 0, 0.35);
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 0.8em;
+      font-weight: 800;
+      margin-right: 6px;
+    }
+    .emote {
+      height: 1.55em;
+      width: auto;
+      vertical-align: middle;
+      margin: 0 2px;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+  </style>
+</head>
+<body>
+  <div id="feed"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const FONT_SIZE = Number(params.get('size') || 16);
+    const MAX_MSGS = Number(params.get('max') || 12);
+    const FADE_SEC = Number(params.get('fade') || 0);
+    const SHOW_PLATFORM = params.get('platform') !== '0';
+
+    const LABELS = {
+      twitch: 'TW',
+      youtube_h: 'YT H',
+      youtube_v: 'YT V',
+      kick: 'KICK',
+      tiktok: 'TT',
+    };
+
+    const feed = document.getElementById('feed');
+    feed.style.fontSize = `${FONT_SIZE}px`;
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderParts(parts, fallback) {
+      if (!Array.isArray(parts) || parts.length === 0) return esc(fallback || '');
+      return parts.map((p) => {
+        if (p.type === 'emote' && p.url) {
+          return `<img class="emote" src="${esc(p.url)}" alt="${esc(p.name || '')}" />`;
+        }
+        return esc(p.value || '');
+      }).join('');
+    }
+
+    function pushMessage(m) {
+      const el = document.createElement('div');
+      el.className = 'msg';
+      if (m.highlightType) el.classList.add(`hl-${m.highlightType}`);
+      el.dataset.src = m.sourceId || m.platform;
+
+      const tagHtml = SHOW_PLATFORM
+        ? `<span class="tag tag-${esc(m.sourceId)}">${esc(LABELS[m.sourceId] || m.sourceLabel || '')}</span>`
+        : '';
+      const amtHtml = m.highlightAmount ? `<span class="amount">${esc(m.highlightAmount)}</span>` : '';
+
+      el.innerHTML = `
+        ${tagHtml}
+        <span class="author" style="color:${esc(m.authorColor || '#fff')}">${esc(m.author)}:</span>
+        ${amtHtml}
+        <span class="text">${renderParts(m.parts, m.text)}</span>
+      `;
+
+      feed.appendChild(el);
+      while (feed.children.length > MAX_MSGS) {
+        feed.removeChild(feed.firstChild);
+      }
+
+      if (FADE_SEC > 0) {
+        setTimeout(() => {
+          el.classList.add('fade-out');
+          setTimeout(() => el.remove(), 450);
+        }, FADE_SEC * 1000);
+      }
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/ws?role=overlay`);
+      ws.onmessage = (e) => {
+        let p;
+        try { p = JSON.parse(e.data); } catch { return; }
+        if (p.type === 'init') {
+          feed.innerHTML = '';
+          (p.data.messages || []).slice(-MAX_MSGS).forEach(pushMessage);
+        } else if (p.type === 'chat_message') {
+          pushMessage(p.data);
+        } else if (p.type === 'chat_cleared') {
+          feed.innerHTML = '';
+        }
+      };
+      ws.onclose = () => setTimeout(connect, 3000);
+    }
+
+    connect();
+  </script>
+</body>
+</html>

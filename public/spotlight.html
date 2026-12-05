@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBS Mensaje Destacado — Mefli11</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .card {
+      width: 100%;
+      max-width: 760px;
+      background: rgba(13, 16, 28, 0.92);
+      backdrop-filter: blur(12px);
+      border: 2px solid rgba(255, 255, 255, 0.16);
+      border-left: 7px solid #6366f1;
+      border-radius: 18px;
+      padding: 20px 24px;
+      color: #fff;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      transform: translateY(24px) scale(0.96);
+      transition: opacity 0.35s ease, transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+    .card.visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    .card[data-src="twitch"] { border-left-color: #9146ff; }
+    .card[data-src="youtube_h"] { border-left-color: #ff2e2e; }
+    .card[data-src="youtube_v"] { border-left-color: #ff7a29; }
+    .card[data-src="kick"] { border-left-color: #53fc18; }
+    .card[data-src="tiktok"] { border-left-color: #00f2ea; }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .tag {
+      font-size: 12px;
+      font-weight: 800;
+      padding: 3px 9px;
+      border-radius: 6px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+    .tag-twitch { background: #9146ff; color: #fff; }
+    .tag-youtube_h { background: #ff2e2e; color: #fff; }
+    .tag-youtube_v { background: #ff7a29; color: #fff; }
+    .tag-kick { background: #53fc18; color: #091405; }
+    .tag-tiktok { background: #00f2ea; color: #051314; }
+
+    .author {
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .amount {
+      margin-left: auto;
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+    }
+    .body {
+      font-size: 22px;
+      font-weight: 500;
+      line-height: 1.4;
+      color: #f1f5f9;
+      word-wrap: break-word;
+    }
+    .emote {
+      height: 1.45em;
+      vertical-align: middle;
+      margin: 0 3px;
+    }
+  </style>
+</head>
+<body>
+  <div id="card" class="card"></div>
+  <script>
+    const LABELS = {
+      twitch: 'TWITCH',
+      youtube_h: 'YOUTUBE HORIZONTAL',
+      youtube_v: 'YOUTUBE VERTICAL',
+      kick: 'KICK',
+      tiktok: 'TIKTOK',
+    };
+    const card = document.getElementById('card');
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderParts(parts, fallback) {
+      if (!Array.isArray(parts) || parts.length === 0) return esc(fallback || '');
+      return parts.map((p) => {
+        if (p.type === 'emote' && p.url) {
+          return `<img class="emote" src="${esc(p.url)}" alt="${esc(p.name || '')}" />`;
+        }
+        return esc(p.value || '');
+      }).join('');
+    }
+
+    function renderSpotlight(m) {
+      if (!m) {
+        card.classList.remove('visible');
+        return;
+      }
+      card.dataset.src = m.sourceId || m.platform;
+      card.innerHTML = `
+        <div class="header">
+          <span class="tag tag-${esc(m.sourceId)}">${esc(LABELS[m.sourceId] || m.sourceLabel || '')}</span>
+          <span class="author" style="color:${esc(m.authorColor || '#fff')}">${esc(m.author)}</span>
+          ${m.highlightAmount ? `<span class="amount">${esc(m.highlightAmount)}</span>` : ''}
+        </div>
+        <div class="body">${renderParts(m.parts, m.text)}</div>
+      `;
+      requestAnimationFrame(() => card.classList.add('visible'));
+    }
+
+    function connect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/ws?role=spotlight`);
+      ws.onmessage = (e) => {
+        let p;
+        try { p = JSON.parse(e.data); } catch { return; }
+        if (p.type === 'init') renderSpotlight(p.data.spotlight);
+        if (p.type === 'spotlight') renderSpotlight(p.data);
+      };
+      ws.onclose = () => setTimeout(connect, 3000);
+    }
+
+    connect();
+  </script>
+</body>
+</html>

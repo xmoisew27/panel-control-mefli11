@@ -1,0 +1,223 @@
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { WebSocketServer } from 'ws';
+import { ChatManager } from './ChatManager.js';
+import { discoverYouTubeLives } from './adapters/YouTubeAdapter.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, '../public');
+const PORT = Number(process.env.PORT || 7860);
+const ACCESS_PIN = (process.env.ACCESS_PIN || '').trim();
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+const chatManager = new ChatManager();
+
+// Auth middleware for dashboard APIs (if ACCESS_PIN is configured)
+function requireAuth(req, res, next) {
+  if (!ACCESS_PIN) return next();
+  const provided = req.headers['x-access-pin'] || req.query.pin || '';
+  if (String(provided).trim() === ACCESS_PIN) return next();
+  return res.status(401).json({ error: 'PIN de acceso incorrecto o requerido.' });
+}
+
+// Health check (Hugging Face Spaces / Render / Docker)
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    name: 'Panel de control Mefli11',
+    uptime: Math.floor(process.uptime()),
+    authRequired: Boolean(ACCESS_PIN),
+  });
+});
+
+// Verify PIN
+app.post('/api/auth/verify', (req, res) => {
+  if (!ACCESS_PIN) {
+    return res.json({ ok: true, authRequired: false });
+  }
+  const pin = String(req.body?.pin || '').trim();
+  if (pin === ACCESS_PIN) {
+    return res.json({ ok: true, authRequired: true });
+  }
+  return res.status(401).json({ ok: false, error: 'PIN incorrecto' });
+});
+
+// Public read-only snapshot for OBS Overlays (no secrets included)
+app.get('/api/overlay/state', (_req, res) => {
+  const snap = chatManager.getSnapshot();
+  res.json({
+    messages: snap.messages.slice(-50),
+    spotlight: snap.spotlight,
+    overlay: snap.config.overlay,
+  });
+});
+
+// Protected dashboard routes
+app.get('/api/state', requireAuth, (_req, res) => {
+  res.json(chatManager.getSnapshot());
+});
+
+app.post('/api/config', requireAuth, async (req, res) => {
+  try {
+    const snap = await chatManager.updateConfig(req.body || {});
+    res.json(snap);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/adapters/:id/connect', requireAuth, async (req, res) => {
+  try {
+    const status = await chatManager.connectAdapter(req.params.id, req.body || null);
+    res.json(status);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/adapters/:id/disconnect', requireAuth, async (req, res) => {
+  try {
+    const status = await chatManager.disconnectAdapter(req.params.id);
+    res.json(status);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/youtube/discover', requireAuth, async (req, res) => {
+  try {
+    const channel = req.body?.channel || chatManager.config.youtube?.channelHandle;
+    if (!channel) {
+      return res.status(400).json({ error: 'Indica el @canal de YouTube para buscar directos activos.' });
+    }
+    const lives = await discoverYouTubeLives(channel);
+    res.json({ channel, lives });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'No se pudieron detectar directos de YouTube.' });
+  }
+});
+
+app.post('/api/chat/send', requireAuth, async (req, res) => {
+  try {
+    const { target = 'twitch', text = '' } = req.body || {};
+    const result = await chatManager.sendChatMessage(target, text);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/spotlight', requireAuth, (req, res) => {
+  const { messageId, message } = req.body || {};
+  const result = chatManager.setSpotlight(message || messageId || null);
+  res.json({ spotlight: result });
+});
+
+app.post('/api/chat/clear', requireAuth, (_req, res) => {
+  chatManager.clearMessages();
+  res.json({ ok: true });
+});
+
+app.post('/api/demo/simulate', requireAuth, (_req, res) => {
+  chatManager.simulateDemo();
+  res.json({ ok: true });
+});
+
+// Clean overlay routes
+app.get('/overlay', (_req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'overlay.html'));
+});
+
+app.get('/spotlight', (_req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'spotlight.html'));
+});
+
+// Static assets
+app.use(express.static(PUBLIC_DIR));
+
+// Fallback to index.html
+app.get('*', (_req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+});
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+wss.on('connection', (ws, req) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const role = url.searchParams.get('role') || 'dashboard';
+  const pin = (url.searchParams.get('pin') || '').trim();
+
+  if (role === 'dashboard' && ACCESS_PIN && pin !== ACCESS_PIN) {
+    ws.send(JSON.stringify({ type: 'auth_required' }));
+    ws.close(4001, 'Unauthorized');
+    return;
+  }
+
+  ws.role = role;
+  ws.isAlive = true;
+
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
+  // Send initial snapshot
+  const snap = chatManager.getSnapshot();
+  if (role === 'overlay' || role === 'spotlight') {
+    ws.send(JSON.stringify({
+      type: 'init',
+      data: {
+        messages: snap.messages.slice(-40),
+        spotlight: snap.spotlight,
+        overlay: snap.config.overlay,
+      },
+    }));
+  } else {
+    ws.send(JSON.stringify({ type: 'init', data: snap }));
+  }
+});
+
+// Broadcast events from ChatManager to all connected WS clients
+chatManager.on('broadcast', (event) => {
+  const payload = JSON.stringify(event);
+  for (const client of wss.clients) {
+    if (client.readyState !== 1) continue;
+    if ((client.role === 'overlay' || client.role === 'spotlight') &&
+        !['chat_message', 'spotlight', 'chat_cleared', 'config_updated'].includes(event.type)) {
+      continue;
+    }
+    client.send(payload);
+  }
+});
+
+// Periodic metrics broadcast (every 10s) + WebSocket heartbeat (keeps HF Spaces / Render awake during stream!)
+setInterval(() => {
+  const metricsPayload = JSON.stringify({
+    type: 'metrics',
+    data: chatManager.getMetrics(),
+  });
+  for (const client of wss.clients) {
+    if (!client.isAlive) {
+      client.terminate();
+      continue;
+    }
+    client.isAlive = false;
+    client.ping();
+    if (client.readyState === 1 && client.role === 'dashboard') {
+      client.send(metricsPayload);
+    }
+  }
+}, 15_000);
+
+server.listen(PORT, '0.0.0.0', async () => {
+  console.log(`\n🚀 Panel de control Mefli11 escuchando en http://0.0.0.0:${PORT}`);
+  console.log(`   - Dashboard:      http://localhost:${PORT}/`);
+  console.log(`   - OBS Chat:       http://localhost:${PORT}/overlay`);
+  console.log(`   - OBS Destacado:  http://localhost:${PORT}/spotlight`);
+  console.log(`   - Protección PIN: ${ACCESS_PIN ? 'ACTIVADA' : 'Desactivada (pública)'}\n`);
+  await chatManager.initFromConfig();
+});

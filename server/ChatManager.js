@@ -1,0 +1,359 @@
+import { EventEmitter } from 'node:events';
+import { TwitchAdapter } from './adapters/TwitchAdapter.js';
+import { YouTubeAdapter } from './adapters/YouTubeAdapter.js';
+import { KickAdapter } from './adapters/KickAdapter.js';
+import { TikTokAdapter } from './adapters/TikTokAdapter.js';
+import { loadConfig, saveConfig, sanitizeConfigForClient } from './configStore.js';
+
+const MAX_MESSAGES = 300;
+const MAX_ACTIVITY = 100;
+
+export class ChatManager extends EventEmitter {
+  constructor() {
+    super();
+    this.config = loadConfig();
+    this.messages = [];
+    this.activity = [];
+    this.spotlight = null;
+    this.messageTimestamps = [];
+    this.messageCounts = {
+      twitch: 0,
+      youtube_h: 0,
+      youtube_v: 0,
+      kick: 0,
+      tiktok: 0,
+    };
+
+    this.adapters = {
+      twitch: new TwitchAdapter(),
+      youtube_h: new YouTubeAdapter('horizontal'),
+      youtube_v: new YouTubeAdapter('vertical'),
+      kick: new KickAdapter(),
+      tiktok: new TikTokAdapter(),
+    };
+
+    for (const adapter of Object.values(this.adapters)) {
+      adapter.on('message', (msg) => this._onMessage(msg));
+      adapter.on('activity', (act) => this._onActivity(act));
+      adapter.on('status', (st) => this._onStatus(st));
+    }
+  }
+
+  async initFromConfig() {
+    const tasks = [];
+    if (this.config.twitch?.channel) {
+      tasks.push(this.adapters.twitch.connect(this.config.twitch));
+    }
+    if (this.config.youtube?.horizontalUrl) {
+      tasks.push(this.adapters.youtube_h.connect({ url: this.config.youtube.horizontalUrl }));
+    }
+    if (this.config.youtube?.verticalUrl) {
+      tasks.push(this.adapters.youtube_v.connect({ url: this.config.youtube.verticalUrl }));
+    }
+    if (this.config.kick?.channel || this.config.kick?.chatroomId) {
+      tasks.push(this.adapters.kick.connect(this.config.kick));
+    }
+    await Promise.allSettled(tasks);
+  }
+
+  _onMessage(msg) {
+    this.messages.push(msg);
+    if (this.messages.length > MAX_MESSAGES) {
+      this.messages.shift();
+    }
+    if (this.messageCounts[msg.sourceId] !== undefined) {
+      this.messageCounts[msg.sourceId]++;
+    }
+    const now = Date.now();
+    this.messageTimestamps.push(now);
+    const cutoff = now - 60_000;
+    while (this.messageTimestamps.length > 0 && this.messageTimestamps[0] < cutoff) {
+      this.messageTimestamps.shift();
+    }
+    this.emit('broadcast', { type: 'chat_message', data: msg });
+  }
+
+  _onActivity(act) {
+    this.activity.unshift(act);
+    if (this.activity.length > MAX_ACTIVITY) {
+      this.activity.pop();
+    }
+    this.emit('broadcast', { type: 'activity', data: act });
+  }
+
+  _onStatus(st) {
+    this.emit('broadcast', { type: 'adapter_status', data: st });
+  }
+
+  getMetrics() {
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    while (this.messageTimestamps.length > 0 && this.messageTimestamps[0] < cutoff) {
+      this.messageTimestamps.shift();
+    }
+    let totalViewers = 0;
+    let hasViewerData = false;
+    for (const adapter of Object.values(this.adapters)) {
+      if (typeof adapter.viewers === 'number') {
+        totalViewers += adapter.viewers;
+        hasViewerData = true;
+      }
+    }
+    return {
+      totalViewers: hasViewerData ? totalViewers : null,
+      messagesPerMinute: this.messageTimestamps.length,
+      messageCounts: { ...this.messageCounts },
+    };
+  }
+
+  getStatuses() {
+    const out = {};
+    for (const [id, adapter] of Object.entries(this.adapters)) {
+      out[id] = adapter.getStatus();
+    }
+    return out;
+  }
+
+  getSnapshot() {
+    return {
+      config: sanitizeConfigForClient(this.config),
+      statuses: this.getStatuses(),
+      messages: this.messages.slice(-120),
+      activity: this.activity.slice(0, 40),
+      spotlight: this.spotlight,
+      metrics: this.getMetrics(),
+    };
+  }
+
+  async updateConfig(partial = {}) {
+    const prev = JSON.parse(JSON.stringify(this.config));
+
+    if (partial.twitch) {
+      this.config.twitch = {
+        ...this.config.twitch,
+        channel: partial.twitch.channel !== undefined ? partial.twitch.channel.trim() : this.config.twitch.channel,
+        botUsername: partial.twitch.botUsername !== undefined ? partial.twitch.botUsername.trim() : this.config.twitch.botUsername,
+        oauthToken: partial.twitch.oauthToken !== undefined && partial.twitch.oauthToken !== ''
+          ? partial.twitch.oauthToken.trim()
+          : (partial.twitch.clearOauthToken ? '' : this.config.twitch.oauthToken),
+      };
+    }
+
+    if (partial.youtube) {
+      this.config.youtube = {
+        ...this.config.youtube,
+        channelHandle: partial.youtube.channelHandle !== undefined ? partial.youtube.channelHandle.trim() : this.config.youtube.channelHandle,
+        horizontalUrl: partial.youtube.horizontalUrl !== undefined ? partial.youtube.horizontalUrl.trim() : this.config.youtube.horizontalUrl,
+        verticalUrl: partial.youtube.verticalUrl !== undefined ? partial.youtube.verticalUrl.trim() : this.config.youtube.verticalUrl,
+      };
+    }
+
+    if (partial.kick) {
+      this.config.kick = {
+        ...this.config.kick,
+        channel: partial.kick.channel !== undefined ? partial.kick.channel.trim() : this.config.kick.channel,
+        chatroomId: partial.kick.chatroomId !== undefined ? String(partial.kick.chatroomId).trim() : this.config.kick.chatroomId,
+      };
+    }
+
+    if (partial.tiktok) {
+      this.config.tiktok = {
+        ...this.config.tiktok,
+        username: partial.tiktok.username !== undefined ? partial.tiktok.username.trim() : this.config.tiktok.username,
+      };
+    }
+
+    if (partial.overlay) {
+      this.config.overlay = { ...this.config.overlay, ...partial.overlay };
+    }
+
+    saveConfig(this.config);
+
+    // Reconnect any changed platforms
+    const reconnects = [];
+    if (
+      this.config.twitch.channel !== prev.twitch.channel ||
+      this.config.twitch.botUsername !== prev.twitch.botUsername ||
+      this.config.twitch.oauthToken !== prev.twitch.oauthToken
+    ) {
+      reconnects.push(this.adapters.twitch.connect(this.config.twitch));
+    }
+
+    if (this.config.youtube.horizontalUrl !== prev.youtube.horizontalUrl) {
+      reconnects.push(this.adapters.youtube_h.connect({ url: this.config.youtube.horizontalUrl }));
+    }
+
+    if (this.config.youtube.verticalUrl !== prev.youtube.verticalUrl) {
+      reconnects.push(this.adapters.youtube_v.connect({ url: this.config.youtube.verticalUrl }));
+    }
+
+    if (
+      this.config.kick.channel !== prev.kick.channel ||
+      this.config.kick.chatroomId !== prev.kick.chatroomId
+    ) {
+      reconnects.push(this.adapters.kick.connect(this.config.kick));
+    }
+
+    await Promise.allSettled(reconnects);
+    this.emit('broadcast', { type: 'config_updated', data: sanitizeConfigForClient(this.config) });
+    return this.getSnapshot();
+  }
+
+  async connectAdapter(id, overrideConfig = null) {
+    const adapter = this.adapters[id];
+    if (!adapter) throw new Error(`Plataforma desconocida: ${id}`);
+
+    if (id === 'twitch') {
+      if (overrideConfig) Object.assign(this.config.twitch, overrideConfig);
+      saveConfig(this.config);
+      await adapter.connect(this.config.twitch);
+    } else if (id === 'youtube_h') {
+      if (overrideConfig?.url !== undefined) this.config.youtube.horizontalUrl = overrideConfig.url.trim();
+      saveConfig(this.config);
+      await adapter.connect({ url: this.config.youtube.horizontalUrl });
+    } else if (id === 'youtube_v') {
+      if (overrideConfig?.url !== undefined) this.config.youtube.verticalUrl = overrideConfig.url.trim();
+      saveConfig(this.config);
+      await adapter.connect({ url: this.config.youtube.verticalUrl });
+    } else if (id === 'kick') {
+      if (overrideConfig) Object.assign(this.config.kick, overrideConfig);
+      saveConfig(this.config);
+      await adapter.connect(this.config.kick);
+    } else if (id === 'tiktok') {
+      await adapter.connect(this.config.tiktok);
+    }
+    return adapter.getStatus();
+  }
+
+  async disconnectAdapter(id) {
+    const adapter = this.adapters[id];
+    if (!adapter) throw new Error(`Plataforma desconocida: ${id}`);
+    await adapter.disconnect();
+    return adapter.getStatus();
+  }
+
+  async sendChatMessage(target, text) {
+    const clean = String(text || '').trim();
+    if (!clean) throw new Error('El mensaje está vacío.');
+
+    if (target === 'all') {
+      const sendable = Object.values(this.adapters).filter((a) => a.canSend && a.status === 'connected');
+      if (sendable.length === 0) {
+        throw new Error('No hay ninguna plataforma conectada con permisos de envío (configura el OAuth Token de Twitch en Ajustes).');
+      }
+      await Promise.all(sendable.map((a) => a.sendMessage(clean)));
+      return { sentTo: sendable.map((a) => a.id) };
+    }
+
+    const adapter = this.adapters[target];
+    if (!adapter) throw new Error(`Plataforma desconocida: ${target}`);
+    await adapter.sendMessage(clean);
+    return { sentTo: [adapter.id] };
+  }
+
+  setSpotlight(messageIdOrObj) {
+    if (!messageIdOrObj) {
+      this.spotlight = null;
+    } else if (typeof messageIdOrObj === 'string') {
+      const found = this.messages.find((m) => m.id === messageIdOrObj);
+      this.spotlight = found || null;
+    } else {
+      this.spotlight = messageIdOrObj;
+    }
+    this.emit('broadcast', { type: 'spotlight', data: this.spotlight });
+    return this.spotlight;
+  }
+
+  clearMessages() {
+    this.messages = [];
+    this.emit('broadcast', { type: 'chat_cleared', data: null });
+  }
+
+  simulateDemo() {
+    const demoEvents = [
+      {
+        delay: 100,
+        fn: () => this.adapters.twitch.emitMessage({
+          author: 'CarlosGG',
+          authorColor: '#9146FF',
+          badges: ['subscriber'],
+          isSubscriber: true,
+          text: '¡Buenas Mefli!! Qué calidad se ve hoy el stream desde Alemania 🔥',
+        }),
+      },
+      {
+        delay: 650,
+        fn: () => this.adapters.youtube_h.emitMessage({
+          author: 'LauraPlay',
+          authorColor: '#FF4E45',
+          badges: ['member'],
+          isSubscriber: true,
+          text: 'Aquí desde YouTube Horizontal en la tele 📺 ¡dale caña!',
+        }),
+      },
+      {
+        delay: 1200,
+        fn: () => this.adapters.youtube_v.emitMessage({
+          author: 'DaniShorts',
+          authorColor: '#FB923C',
+          badges: [],
+          text: 'Te acabo de encontrar en el directo vertical de YouTube Shorts, me suscribo ya!',
+        }),
+      },
+      {
+        delay: 1850,
+        fn: () => this.adapters.kick.emitMessage({
+          author: 'KickerPro',
+          authorColor: '#53FC18',
+          badges: ['moderator'],
+          isMod: true,
+          text: 'Presente desde Kick 💚 el chat unificado va como un tiro!',
+        }),
+      },
+      {
+        delay: 2500,
+        fn: () => {
+          this.adapters.youtube_v.emitMessage({
+            author: 'AlexDE',
+            authorColor: '#FFFFFF',
+            badges: ['superchat'],
+            text: '¡Un café para el directo desde Berlín! Grande Mefli11',
+            highlightType: 'superchat',
+            highlightAmount: '5,00 €',
+            highlightColor: '#D97706',
+          });
+          this.adapters.youtube_v.emitActivity({
+            type: 'superchat',
+            author: 'AlexDE',
+            amount: '5,00 €',
+            message: '¡Un café para el directo desde Berlín! Grande Mefli11',
+          });
+        },
+      },
+      {
+        delay: 3200,
+        fn: () => {
+          this.adapters.twitch.emitMessage({
+            author: 'Marta_Streams',
+            authorColor: '#EC4899',
+            badges: ['subscriber'],
+            isSubscriber: true,
+            text: '¡6 meses ya por aquí! A tope hoy',
+            highlightType: 'sub',
+            highlightAmount: '6 meses',
+          });
+          this.adapters.twitch.emitActivity({
+            type: 'sub',
+            author: 'Marta_Streams',
+            amount: '6 meses',
+            message: '¡6 meses ya por aquí! A tope hoy',
+          });
+        },
+      },
+    ];
+
+    for (const item of demoEvents) {
+      setTimeout(item.fn, item.delay);
+    }
+  }
+}
