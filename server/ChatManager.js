@@ -56,11 +56,14 @@ export class ChatManager extends EventEmitter {
     if (this.config.twitch?.channel) {
       tasks.push(this.adapters.twitch.connect(this.config.twitch));
     }
-    if (this.config.youtube?.horizontalUrl) {
-      tasks.push(this.adapters.youtube_h.connect({ url: this.config.youtube.horizontalUrl }));
-    }
-    if (this.config.youtube?.verticalUrl) {
-      tasks.push(this.adapters.youtube_v.connect({ url: this.config.youtube.verticalUrl }));
+    // Only connect manual YouTube URLs on boot if autoDetect is disabled
+    if (this.config.youtube?.autoDetect === false) {
+      if (this.config.youtube?.horizontalUrl) {
+        tasks.push(this.adapters.youtube_h.connect({ url: this.config.youtube.horizontalUrl }));
+      }
+      if (this.config.youtube?.verticalUrl) {
+        tasks.push(this.adapters.youtube_v.connect({ url: this.config.youtube.verticalUrl }));
+      }
     }
     if (this.config.kick?.channel || this.config.kick?.chatroomId) {
       tasks.push(this.adapters.kick.connect(this.config.kick));
@@ -153,19 +156,33 @@ export class ChatManager extends EventEmitter {
       const vert = lives.find((l) => l.orientation === 'vertical') || null;
       const connected = {};
 
-      if (horiz && (this.adapters.youtube_h.videoId !== horiz.videoId || this.adapters.youtube_h.status !== 'connected')) {
-        this.config.youtube.horizontalUrl = horiz.url;
-        await this.adapters.youtube_h.connect({ url: horiz.url });
-        connected.horizontal = horiz;
-      } else if (!horiz && this.adapters.youtube_h.status !== 'connected') {
+      if (horiz) {
+        if (this.adapters.youtube_h.videoId !== horiz.videoId || this.adapters.youtube_h.status !== 'connected') {
+          this.config.youtube.horizontalUrl = horiz.url;
+          await this.adapters.youtube_h.connect({ url: horiz.url });
+          connected.horizontal = horiz;
+        }
+      } else {
+        // Stream ended or offline -> cleanly stop old videoId so it shows "No está en live"
+        if (this.adapters.youtube_h.videoId) {
+          await this.adapters.youtube_h.disconnect();
+          this.config.youtube.horizontalUrl = '';
+        }
         this.adapters.youtube_h.setStatus('offline', null, { viewers: null, meta: { live: false, note: 'No está en live' } });
       }
 
-      if (vert && (this.adapters.youtube_v.videoId !== vert.videoId || this.adapters.youtube_v.status !== 'connected')) {
-        this.config.youtube.verticalUrl = vert.url;
-        await this.adapters.youtube_v.connect({ url: vert.url });
-        connected.vertical = vert;
-      } else if (!vert && this.adapters.youtube_v.status !== 'connected') {
+      if (vert) {
+        if (this.adapters.youtube_v.videoId !== vert.videoId || this.adapters.youtube_v.status !== 'connected') {
+          this.config.youtube.verticalUrl = vert.url;
+          await this.adapters.youtube_v.connect({ url: vert.url });
+          connected.vertical = vert;
+        }
+      } else {
+        // Stream ended or offline -> cleanly stop old videoId so it shows "No está en live"
+        if (this.adapters.youtube_v.videoId) {
+          await this.adapters.youtube_v.disconnect();
+          this.config.youtube.verticalUrl = '';
+        }
         this.adapters.youtube_v.setStatus('offline', null, { viewers: null, meta: { live: false, note: 'No está en live' } });
       }
 

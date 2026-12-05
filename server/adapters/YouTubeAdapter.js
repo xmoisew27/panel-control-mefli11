@@ -498,12 +498,14 @@ export class YouTubeAdapter extends BaseAdapter {
       if (this.stopped) return;
       this.consecutiveErrors++;
       if (this.consecutiveErrors >= 4) {
-        this.setStatus('connecting', `Reconectando ${this.label}... (${err.message})`);
         try {
           await this._bootstrap();
           this.consecutiveErrors = 0;
         } catch {
-          // Will retry next tick
+          // Stream has ended -> stop polling this dead videoId cleanly
+          await this.disconnect();
+          this.setStatus('offline', null, { viewers: null, meta: { live: false, note: 'No está en live' } });
+          return;
         }
       }
       this._schedulePoll(5000);
