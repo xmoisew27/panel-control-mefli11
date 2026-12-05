@@ -21,6 +21,10 @@ export class ChatManager extends EventEmitter {
     this.emoteService = new EmoteService();
     this.poll = null;
     this.pollVoters = new Map(); // voterKey -> optionIndex
+    this.sessionStartedAt = null;
+    this.peakViewers = 0;
+    this.chatterCounts = new Map(); // key -> { author, sourceId, count }
+    this.markers = []; // { id, timestamp, uptimeSec, note }
     this.messageTimestamps = [];
     this.messageCounts = {
       twitch: 0,
@@ -195,6 +199,16 @@ export class ChatManager extends EventEmitter {
       this._tryRegisterPollVote(authorKey, msg.text);
     }
 
+    // Track Top Chatters for session summary
+    if (msg.author) {
+      const prev = this.chatterCounts.get(authorKey);
+      if (prev) {
+        prev.count++;
+      } else {
+        this.chatterCounts.set(authorKey, { author: msg.author, sourceId: msg.sourceId, count: 1 });
+      }
+    }
+
     this.messages.push(msg);
     if (this.messages.length > MAX_MESSAGES) {
       this.messages.shift();
@@ -220,7 +234,96 @@ export class ChatManager extends EventEmitter {
   }
 
   _onStatus(st) {
+    // Auto-start session uptime when any platform goes LIVE
+    const isYt = st.id === 'youtube_h' || st.id === 'youtube_v';
+    const isLive = (isYt && st.status === 'connected') || (!isYt && st.status === 'connected' && st.meta?.live === true);
+    if (isLive && !this.sessionStartedAt) {
+      this.sessionStartedAt = Date.now();
+      this.emit('broadcast', { type: 'session_update', data: this.getSessionMeta() });
+    }
+    this._updatePeakViewers();
     this.emit('broadcast', { type: 'adapter_status', data: st });
+  }
+
+  _updatePeakViewers() {
+    let total = 0;
+    for (const adapter of Object.values(this.adapters)) {
+      if (typeof adapter.viewers === 'number' && adapter.viewers > 0) {
+        total += adapter.viewers;
+      }
+    }
+    if (total > this.peakViewers) {
+      this.peakViewers = total;
+    }
+  }
+
+  getSessionMeta() {
+    return {
+      startedAt: this.sessionStartedAt,
+      peakViewers: this.peakViewers,
+      markersCount: this.markers.length,
+    };
+  }
+
+  startOrResetSession(reset = false) {
+    if (reset) {
+      this.sessionStartedAt = Date.now();
+      this.peakViewers = 0;
+      this.chatterCounts.clear();
+      this.markers = [];
+      this.seenAuthors.clear();
+      for (const k of Object.keys(this.messageCounts)) this.messageCounts[k] = 0;
+    } else if (!this.sessionStartedAt) {
+      this.sessionStartedAt = Date.now();
+    }
+    const meta = this.getSessionMeta();
+    this.emit('broadcast', { type: 'session_update', data: meta });
+    this.emit('broadcast', { type: 'markers_update', data: this.markers });
+    return meta;
+  }
+
+  addMarker(note = '') {
+    if (!this.sessionStartedAt) {
+      this.sessionStartedAt = Date.now();
+      this.emit('broadcast', { type: 'session_update', data: this.getSessionMeta() });
+    }
+    const now = Date.now();
+    const uptimeSec = Math.max(0, Math.floor((now - this.sessionStartedAt) / 1000));
+    const marker = {
+      id: `mk-${now}`,
+      timestamp: now,
+      uptimeSec,
+      note: String(note || '').trim() || 'Momentazo',
+    };
+    this.markers.push(marker);
+    this.emit('broadcast', { type: 'markers_update', data: this.markers });
+    return marker;
+  }
+
+  deleteMarker(id) {
+    this.markers = this.markers.filter((m) => m.id !== id);
+    this.emit('broadcast', { type: 'markers_update', data: this.markers });
+    return this.markers;
+  }
+
+  getSessionSummary() {
+    this._updatePeakViewers();
+    const durationSec = this.sessionStartedAt
+      ? Math.max(0, Math.floor((Date.now() - this.sessionStartedAt) / 1000))
+      : 0;
+    const totalMessages = Object.values(this.messageCounts).reduce((a, b) => a + b, 0);
+    const topChatters = Array.from(this.chatterCounts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+    return {
+      startedAt: this.sessionStartedAt,
+      durationSec,
+      peakViewers: this.peakViewers,
+      totalMessages,
+      messageCounts: { ...this.messageCounts },
+      topChatters,
+      markers: [...this.markers],
+    };
   }
 
   getMetrics() {
@@ -330,6 +433,8 @@ export class ChatManager extends EventEmitter {
       activity: this.activity.slice(0, 40),
       spotlight: this.spotlight,
       poll: this.getPollState(),
+      session: this.getSessionMeta(),
+      markers: this.markers,
       channelAvatar: this.channelAvatar,
       metrics: this.getMetrics(),
     };

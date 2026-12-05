@@ -1,6 +1,9 @@
 const STORAGE_PIN_KEY = 'mefli11_pin';
 const STORAGE_CFG_KEY = 'mefli11_saved_config';
 const STORAGE_FONT_KEY = 'mefli11_font_size';
+const STORAGE_CHK_KEY = 'mefli11_checklist';
+const STORAGE_TTS_MODE_KEY = 'mefli11_tts_mode';
+const STORAGE_TTS_VOL_KEY = 'mefli11_tts_vol';
 
 const PLATFORM_LABELS = {
   twitch: 'TWITCH',
@@ -36,16 +39,43 @@ const state = {
   messages: [],
   activity: [],
   poll: null,
+  session: { startedAt: null, peakViewers: 0, markersCount: 0 },
+  markers: [],
+  lastSummary: null,
   metrics: { totalViewers: null, messagesPerMinute: 0, messageCounts: {} },
   activeFilter: 'all',
   searchQuery: '',
   autoScroll: true,
   ttsEnabled: false,
+  ttsMode: localStorage.getItem(STORAGE_TTS_MODE_KEY) || 'smart',
+  ttsVolume: Number(localStorage.getItem(STORAGE_TTS_VOL_KEY) ?? 85),
   ttsQueue: [],
   ttsPlaying: false,
   ttsAudio: null,
   fontSize: Number(localStorage.getItem(STORAGE_FONT_KEY) || 14),
 };
+
+function formatDuration(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec || 0));
+  const h = String(Math.floor(s / 3600)).padStart(2, '0');
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const sec = String(s % 60).padStart(2, '0');
+  return `${h}:${m}:${sec}`;
+}
+
+function shouldEnriqueRead(msg) {
+  const txt = String(msg.text || '').trim();
+  if (!txt) return false;
+  // Always read SuperChats / Subs / Bits
+  if (msg.highlightType) return true;
+  if (state.ttsMode === 'all') return true;
+  if (state.ttsMode === 'questions') return txt.includes('?');
+  // 'smart': ignore commands (!1, !redes, etc.) and ultra-short spam (F, gg, ja)
+  if (/^[!/]/.test(txt)) return false;
+  if (/^[1-4]$/.test(txt)) return false;
+  if (txt.length < 4) return false;
+  return true;
+}
 
 function applyChannelAvatar(url) {
   if (!url) return;
@@ -94,6 +124,7 @@ async function processTtsQueue() {
     const blob = await res.blob();
     const audioUrl = URL.createObjectURL(blob);
     const audio = new Audio(audioUrl);
+    audio.volume = Math.max(0, Math.min(1, state.ttsVolume / 100));
     state.ttsAudio = audio;
     audio.onended = () => {
       URL.revokeObjectURL(audioUrl);
@@ -120,6 +151,7 @@ function speakBrowserFallback(text) {
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'es-ES';
     utter.rate = 1.08;
+    utter.volume = Math.max(0, Math.min(1, state.ttsVolume / 100));
     utter.onend = () => processTtsQueue();
     utter.onerror = () => processTtsQueue();
     window.speechSynthesis.speak(utter);
@@ -303,7 +335,7 @@ function appendMessage(msg) {
     }
   }
 
-  if (state.ttsEnabled) {
+  if (state.ttsEnabled && shouldEnriqueRead(msg)) {
     enqueueEnriqueTts(`${msg.author} dice: ${msg.text}`);
   }
 }
@@ -589,6 +621,8 @@ function connectWS() {
       state.messages = d.messages || [];
       state.activity = d.activity || [];
       state.poll = d.poll || null;
+      state.session = d.session || state.session;
+      state.markers = d.markers || [];
       state.metrics = d.metrics || state.metrics;
       if (d.channelAvatar) applyChannelAvatar(d.channelAvatar);
 
@@ -596,6 +630,8 @@ function connectWS() {
       renderAllMessages();
       renderActivity();
       renderPoll();
+      updateUptimeUI();
+      updateMarkerBadge();
       maybeRestoreLocalConfig(d.config);
       return;
     }
@@ -621,6 +657,19 @@ function connectWS() {
     if (packet.type === 'poll_update') {
       state.poll = packet.data;
       renderPoll();
+      return;
+    }
+
+    if (packet.type === 'session_update') {
+      state.session = packet.data;
+      updateUptimeUI();
+      return;
+    }
+
+    if (packet.type === 'markers_update') {
+      state.markers = packet.data || [];
+      updateMarkerBadge();
+      if (!$('summaryModal').classList.contains('hidden')) openSummaryModal();
       return;
     }
 
@@ -804,6 +853,213 @@ $('btnTts').addEventListener('click', () => {
 $('btnTtsSkip')?.addEventListener('click', () => {
   stopCurrentTts(false);
 });
+
+// Enrique filter & volume
+if ($('ttsMode')) {
+  $('ttsMode').value = state.ttsMode;
+  $('ttsMode').addEventListener('change', (e) => {
+    state.ttsMode = e.target.value;
+    localStorage.setItem(STORAGE_TTS_MODE_KEY, state.ttsMode);
+    const labels = { smart: 'Modo Smart (sin spam ni comandos)', all: 'Leer todos los mensajes', questions: 'Solo preguntas (?)' };
+    showToast(`🔊 Enrique: ${labels[state.ttsMode]}`);
+  });
+}
+
+if ($('ttsVolume')) {
+  $('ttsVolume').value = String(state.ttsVolume);
+  $('ttsVolume').addEventListener('input', (e) => {
+    state.ttsVolume = Number(e.target.value);
+    localStorage.setItem(STORAGE_TTS_VOL_KEY, state.ttsVolume);
+    if (state.ttsAudio) state.ttsAudio.volume = Math.max(0, Math.min(1, state.ttsVolume / 100));
+  });
+}
+
+// Uptime clock & Momentazos
+function updateUptimeUI() {
+  const el = $('uptimeValue');
+  if (!el) return;
+  if (!state.session?.startedAt) {
+    el.textContent = '00:00:00';
+    return;
+  }
+  const sec = Math.max(0, Math.floor((Date.now() - state.session.startedAt) / 1000));
+  el.textContent = formatDuration(sec);
+}
+setInterval(updateUptimeUI, 1000);
+
+function updateMarkerBadge() {
+  const badge = $('markerCountBadge');
+  if (!badge) return;
+  const count = state.markers.length;
+  badge.textContent = count;
+  badge.classList.toggle('hidden', count === 0);
+}
+
+$('btnUptime')?.addEventListener('click', async () => {
+  const reset = Boolean(state.session?.startedAt) && confirm('¿Reiniciar el cronómetro y las estadísticas de esta sesión?');
+  if (state.session?.startedAt && !reset) return;
+  await api('/api/session/start', { method: 'POST', body: JSON.stringify({ reset }) });
+  showToast(reset ? '⏱️ Sesión reiniciada' : '⏱️ Cronómetro de directo iniciado');
+});
+
+$('btnMarker')?.addEventListener('click', async () => {
+  const note = prompt('Nota rápida para el clip (déjalo vacío para "Momentazo"):');
+  if (note === null) return;
+  try {
+    const { marker } = await api('/api/markers', {
+      method: 'POST',
+      body: JSON.stringify({ note: note.trim() || 'Momentazo' }),
+    });
+    showToast(`🎬 Guardado en ${formatDuration(marker.uptimeSec)} — ${marker.note}`);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Session Summary Modal
+async function openSummaryModal() {
+  $('summaryModal').classList.remove('hidden');
+  try {
+    const s = await api('/api/session/summary');
+    state.lastSummary = s;
+    const total = s.totalMessages || 0;
+    const platRows = [
+      ['twitch', 'Twitch', '#9146ff'],
+      ['youtube_h', 'YT Horizontal', '#ff2e2e'],
+      ['youtube_v', 'YT Vertical', '#ff7a29'],
+      ['kick', 'Kick', '#53fc18'],
+    ].map(([id, label, color]) => {
+      const cnt = s.messageCounts?.[id] || 0;
+      const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
+      return `
+        <div class="poll-bar-wrap">
+          <div class="poll-bar-fill" style="width:${pct}%; background:${color}44;"></div>
+          <div class="poll-bar-row">
+            <span>${label}</span>
+            <span>${cnt} msgs (${pct}%)</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const topHtml = (s.topChatters || []).length
+      ? s.topChatters.map((c, i) => `
+          <div class="marker-item">
+            <span><strong>#${i + 1}</strong> <span class="plat-tag plat-${escapeHtml(c.sourceId)}">${escapeHtml(PLATFORM_LABELS[c.sourceId] || c.sourceId)}</span> ${escapeHtml(c.author)}</span>
+            <strong>${c.count} msgs</strong>
+          </div>
+        `).join('')
+      : '<p class="helper-text">Aún no hay mensajes en esta sesión.</p>';
+
+    const markersHtml = (s.markers || []).length
+      ? s.markers.map((m) => `
+          <div class="marker-item">
+            <div><span class="marker-time">${formatDuration(m.uptimeSec)}</span><span>${escapeHtml(m.note)}</span></div>
+            <button class="icon-btn" data-del-marker="${escapeHtml(m.id)}" title="Borrar marca">🗑️</button>
+          </div>
+        `).join('')
+      : '<p class="helper-text">Sin momentazos marcados todavía. Pulsa 🎬 Momentazo durante el directo.</p>';
+
+    $('summaryBody').innerHTML = `
+      <div class="summary-kpis">
+        <div class="summary-kpi">
+          <div class="helper-text">Duración</div>
+          <div class="summary-kpi-val">${formatDuration(s.durationSec)}</div>
+        </div>
+        <div class="summary-kpi">
+          <div class="helper-text">Pico Viewers</div>
+          <div class="summary-kpi-val">${s.peakViewers || 0}</div>
+        </div>
+        <div class="summary-kpi">
+          <div class="helper-text">Total Mensajes</div>
+          <div class="summary-kpi-val">${total}</div>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">📡 Actividad por plataforma</div>
+        ${platRows}
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">🎬 Momentazos para clips / TikToks (${(s.markers || []).length})</div>
+        ${markersHtml}
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">🏆 Top 5 Chatters</div>
+        ${topHtml}
+      </div>
+    `;
+
+    $('summaryBody').querySelectorAll('[data-del-marker]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/markers/${btn.dataset.delMarker}`, { method: 'DELETE' });
+      });
+    });
+  } catch (err) {
+    $('summaryBody').innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+$('btnSummary')?.addEventListener('click', openSummaryModal);
+$('btnCloseSummary')?.addEventListener('click', () => $('summaryModal').classList.add('hidden'));
+$('btnResetSession')?.addEventListener('click', async () => {
+  if (!confirm('¿Reiniciar cronómetro, momentazos y estadísticas de la sesión actual?')) return;
+  await api('/api/session/start', { method: 'POST', body: JSON.stringify({ reset: true }) });
+  openSummaryModal();
+  showToast('🔄 Sesión reiniciada');
+});
+
+$('btnCopySummary')?.addEventListener('click', async () => {
+  const s = state.lastSummary;
+  if (!s) return;
+  const lines = [
+    `📊 RESUMEN DEL DIRECTO — MEFLI11`,
+    `⏱️ Duración: ${formatDuration(s.durationSec)} | 👁️ Pico Viewers: ${s.peakViewers || 0} | 💬 Mensajes: ${s.totalMessages || 0}`,
+    `• Twitch: ${s.messageCounts?.twitch || 0} | YT H: ${s.messageCounts?.youtube_h || 0} | YT V: ${s.messageCounts?.youtube_v || 0} | Kick: ${s.messageCounts?.kick || 0}`,
+    ``,
+    `🎬 MOMENTAZOS PARA CLIPS:`,
+    ...((s.markers || []).length
+      ? s.markers.map((m) => `  ${formatDuration(m.uptimeSec)} - ${m.note}`)
+      : ['  (Ninguno marcado)']),
+  ];
+  await navigator.clipboard.writeText(lines.join('\n'));
+  showToast('📋 Resumen y momentazos copiados al portapapeles');
+});
+
+// Pre-stream Checklist (persisted in localStorage)
+function initChecklist() {
+  const box = $('checklistItems');
+  if (!box) return;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_CHK_KEY) || '{}'); } catch { saved = {}; }
+  const inputs = [...box.querySelectorAll('input[data-chk]')];
+
+  const updateProgress = () => {
+    const done = inputs.filter((i) => i.checked).length;
+    if ($('checklistProgress')) $('checklistProgress').textContent = `${done}/${inputs.length}`;
+  };
+
+  inputs.forEach((inp) => {
+    inp.checked = Boolean(saved[inp.dataset.chk]);
+    inp.addEventListener('change', () => {
+      saved[inp.dataset.chk] = inp.checked;
+      localStorage.setItem(STORAGE_CHK_KEY, JSON.stringify(saved));
+      updateProgress();
+    });
+  });
+
+  $('btnResetChecklist')?.addEventListener('click', () => {
+    saved = {};
+    localStorage.setItem(STORAGE_CHK_KEY, '{}');
+    inputs.forEach((i) => { i.checked = false; });
+    updateProgress();
+  });
+
+  updateProgress();
+}
+initChecklist();
 
 $('btnDockMode').addEventListener('click', () => {
   const grid = $('studioGrid');

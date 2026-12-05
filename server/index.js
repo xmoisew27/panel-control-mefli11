@@ -167,6 +167,24 @@ app.post('/api/poll/clear', requireAuth, (_req, res) => {
   res.json({ poll: chatManager.clearPoll() });
 });
 
+app.post('/api/session/start', requireAuth, (req, res) => {
+  res.json({ session: chatManager.startOrResetSession(Boolean(req.body?.reset)) });
+});
+
+app.get('/api/session/summary', requireAuth, (_req, res) => {
+  res.json(chatManager.getSessionSummary());
+});
+
+app.post('/api/markers', requireAuth, (req, res) => {
+  const marker = chatManager.addMarker(req.body?.note || '');
+  res.json({ marker, markers: chatManager.markers });
+});
+
+app.delete('/api/markers/:id', requireAuth, (req, res) => {
+  const markers = chatManager.deleteMarker(req.params.id);
+  res.json({ markers });
+});
+
 app.post('/api/chat/clear', requireAuth, (_req, res) => {
   chatManager.clearMessages();
   res.json({ ok: true });

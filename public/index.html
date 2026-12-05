@@ -44,6 +44,10 @@
     </div>
 
     <div class="topbar-stats">
+      <button id="btnUptime" class="stat-pill stat-pill-btn" title="Tiempo en directo (clic para iniciar/reiniciar)">
+        <span class="stat-label">⏱️ Directo</span>
+        <span id="uptimeValue" class="stat-value">00:00:00</span>
+      </button>
       <div class="stat-pill stat-pill-live" title="Espectadores totales sumando plataformas activas">
         <span class="stat-label">👁️ Viewers</span>
         <span id="totalViewers" class="stat-value">—</span>
@@ -52,27 +56,35 @@
         <span class="stat-label">💬 Msg/min</span>
         <span id="msgPerMin" class="stat-value">0</span>
       </div>
-      <div class="stat-pill" title="Plataformas conectadas ahora mismo">
-        <span class="stat-label">📡 Activas</span>
+      <div class="stat-pill" title="Plataformas en directo ahora mismo">
+        <span class="stat-label">📡 Live</span>
         <span id="activeCount" class="stat-value">0/4</span>
       </div>
     </div>
 
     <div class="topbar-actions">
-      <button id="btnDemo" class="btn btn-ghost" title="Enviar mensajes de prueba de todas las plataformas">
-        ⚡ Probar chat
+      <button id="btnMarker" class="btn btn-marker" title="Marcar minuto exacto para sacar clip/TikTok luego">
+        🎬 Momentazo <span id="markerCountBadge" class="chip-count hidden">0</span>
+      </button>
+      <button id="btnSummary" class="btn btn-ghost" title="Ver resumen del directo, comparativa por plataforma y momentazos">
+        📊 Resumen
       </button>
       <div class="tts-group">
         <button id="btnTts" class="btn btn-ghost" title="Leer el chat en voz alta con la voz de Enrique (Twitch)">
           🔇 Enrique: OFF
         </button>
+        <select id="ttsMode" class="tts-select" title="Filtro de mensajes para Enrique">
+          <option value="smart">Smart</option>
+          <option value="all">Todo</option>
+          <option value="questions">Solo ?</option>
+        </select>
+        <input id="ttsVolume" class="tts-vol" type="range" min="0" max="100" value="85" title="Volumen de Enrique" />
         <button id="btnTtsSkip" class="icon-btn hidden" title="Saltar mensaje actual de voz">⏭️</button>
       </div>
-      <button id="btnDockMode" class="btn btn-ghost" title="Alternar modo compacto para usar como Panel de OBS">
-        🗔 Modo Dock
-      </button>
+      <button id="btnDemo" class="icon-btn" title="Enviar mensajes de prueba">⚡</button>
+      <button id="btnDockMode" class="icon-btn" title="Modo compacto para Panel de OBS">🗔</button>
       <button id="btnSettings" class="btn btn-primary">
-        ⚙️ Canales y Ajustes
+        ⚙️ Ajustes
       </button>
     </div>
   </header>
@@ -89,6 +101,29 @@
       <div id="platformCards" class="platform-list">
         <!-- Populated dynamically -->
       </div>
+
+      <div class="divider"></div>
+
+      <div class="panel-header">
+        <h2>⚡ Accesos rápidos</h2>
+      </div>
+      <div class="quick-links">
+        <a href="https://dashboard.twitch.tv/u/mefli11/stream-manager" target="_blank" class="quick-link ql-twitch">Twitch</a>
+        <a href="https://studio.youtube.com/" target="_blank" class="quick-link ql-yt">YT Studio</a>
+        <a href="https://dashboard.kick.com/stream" target="_blank" class="quick-link ql-kick">Kick</a>
+      </div>
+
+      <details class="checklist-box">
+        <summary>✅ Checklist pre-directo <span id="checklistProgress" class="chip-count">0/5</span></summary>
+        <div id="checklistItems" class="checklist-items">
+          <label><input type="checkbox" data-chk="mic" /> Micro abierto y sin ruido</label>
+          <label><input type="checkbox" data-chk="titles" /> Título y juego cambiados en las 3</label>
+          <label><input type="checkbox" data-chk="ytv" /> YouTube Vertical (9:16) encendido</label>
+          <label><input type="checkbox" data-chk="botrix" /> Alertas BotRix comprobadas</label>
+          <label><input type="checkbox" data-chk="rec" /> Grabación / Replay Buffer listo</label>
+        </div>
+        <button id="btnResetChecklist" class="btn btn-sm btn-ghost full" style="margin-top:6px;">Reiniciar checklist</button>
+      </details>
 
       <div class="divider"></div>
 
@@ -272,6 +307,23 @@
           <button type="submit" class="btn btn-primary">Guardar y Conectar</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Session Summary & Momentazos Modal -->
+  <div id="summaryModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>📊 Resumen del Directo — Mefli11</h2>
+        <button id="btnCloseSummary" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body" id="summaryBody">
+        <p class="helper-text">Cargando resumen...</p>
+      </div>
+      <div class="modal-footer" style="padding: 12px 20px; border-top: 1px solid var(--border);">
+        <button id="btnResetSession" class="btn btn-ghost">🔄 Reiniciar sesión</button>
+        <button id="btnCopySummary" class="btn btn-primary">📋 Copiar resumen y momentazos</button>
+      </div>
     </div>
   </div>
 
