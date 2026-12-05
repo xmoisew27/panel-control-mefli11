@@ -5,9 +5,51 @@ const USER_AGENT =
 
 const YT_HEADERS = {
   'User-Agent': USER_AGENT,
-  'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
-  Cookie: 'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg; CONSENT=YES+cb.20210328-17-p0.en+FX+417',
+  'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
+  Cookie: 'SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AxGgJlbiADGgYIgJnPpwY; CONSENT=PENDING+987',
 };
+
+/**
+ * Extrae de forma segura un objeto JSON balanceado desde HTML a partir de un marcador
+ * (no falla aunque YouTube cambie lo que hay después del `;`).
+ */
+function extractJsonObject(html, marker) {
+  const idx = html.indexOf(marker);
+  if (idx === -1) return null;
+  const start = html.indexOf('{', idx + marker.length);
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+    } else {
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(html.slice(start, i + 1));
+          } catch {
+            return null;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
 
 const YT_COLORS = [
   '#FF4E45', '#FF8A65', '#F87171', '#FB923C',
@@ -73,86 +115,104 @@ export function normalizeYouTubeChannel(channelInput) {
 }
 
 /**
- * Comprueba si un vídeo de YouTube está REALMENTE EN DIRECTO AHORA MISMO
- * y devuelve su orientación real (vertical 9:16 vs horizontal 16:9).
+ * Comprueba la orientación real (vertical 9:16 vs horizontal 16:9) de un directo
+ * usando YouTube oEmbed (inmune a bloqueos de IPs de servidor) + watch page fallback.
  */
-export async function inspectYouTubeVideo(videoId, fallbackTitle = '') {
+export async function inspectYouTubeVideo(videoId, fallbackTitle = '', trustLiveFromStreams = false) {
+  let isLive = trustLiveFromStreams;
+  let orientation = null;
+  let method = 'default';
+  let width = null;
+  let height = null;
+
+  // 1. Check YouTube oEmbed (super fast, works 100% from Render/cloud IPs, returns true width/height!)
   try {
-    const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-      headers: YT_HEADERS,
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const html = await res.text();
-
-    // Verify strictly that THIS videoId is currently LIVE (not an ended VOD or scheduled stream)
-    const liveDetailsMatch = html.match(/"liveBroadcastDetails":\{([^}]+)\}/);
-    const isLiveNowFlag = liveDetailsMatch ? /"isLiveNow":true/.test(liveDetailsMatch[1]) : false;
-    const hasEndTimestamp = liveDetailsMatch ? /"endTimestamp"/.test(liveDetailsMatch[1]) : false;
-    const videoDetailsMatch = html.match(new RegExp(`"videoId":"${videoId}"[\\s\\S]{0,600}"isLive":true`));
-    const isActuallyLive = (isLiveNowFlag && !hasEndTimestamp) || Boolean(videoDetailsMatch && !hasEndTimestamp);
-
-    if (!isActuallyLive) {
-      return { isLive: false, orientation: 'horizontal', method: 'offline' };
-    }
-
-    // 1. Check real video stream dimensions from ytInitialPlayerResponse (streamingData / adaptiveFormats)
-    const fmtMatch = html.match(/"width":(\d+),"height":(\d+)/);
-    if (fmtMatch) {
-      const w = Number(fmtMatch[1]);
-      const h = Number(fmtMatch[2]);
-      if (w > 0 && h > 0 && w !== h) {
-        return {
-          isLive: true,
-          orientation: h > w ? 'vertical' : 'horizontal',
-          method: 'stream_dimensions',
-          width: w,
-          height: h,
-        };
+    const oRes = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
+      { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(7000) }
+    );
+    if (oRes.ok) {
+      const oData = await oRes.json();
+      if (oData.width && oData.height && oData.width !== oData.height) {
+        width = Number(oData.width);
+        height = Number(oData.height);
+        orientation = height > width ? 'vertical' : 'horizontal';
+        method = 'oembed';
       }
     }
-
-    // 2. Check OpenGraph video dimensions
-    const ogW = html.match(/property="og:video:width"\s+content="(\d+)"/i);
-    const ogH = html.match(/property="og:video:height"\s+content="(\d+)"/i);
-    if (ogW && ogH) {
-      const w = Number(ogW[1]);
-      const h = Number(ogH[1]);
-      if (w > 0 && h > 0 && w !== h) {
-        return {
-          isLive: true,
-          orientation: h > w ? 'vertical' : 'horizontal',
-          method: 'og_video',
-          width: w,
-          height: h,
-        };
-      }
-    }
-
-    // 3. Check YouTube Shorts / vertical live player flags
-    if (
-      /"isShortsEligible":true/.test(html) ||
-      /"isVertical":true/.test(html) ||
-      /youtube\.com\/shorts\//.test(html)
-    ) {
-      return { isLive: true, orientation: 'vertical', method: 'shorts_flag' };
-    }
-
-    const isVerticalHint = /shorts|vertical|movil|móvil|9:16/i.test(fallbackTitle);
-    return {
-      isLive: true,
-      orientation: isVerticalHint ? 'vertical' : 'horizontal',
-      method: 'title_fallback',
-    };
   } catch {
-    return { isLive: false, orientation: 'horizontal', method: 'error' };
+    // fallback below
   }
+
+  // 2. Check watch page for live verification (if not already confirmed from /streams) & dimensions fallback
+  if (!isLive || !orientation) {
+    try {
+      const res = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=en`, {
+        headers: YT_HEADERS,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const html = await res.text();
+        if (!isLive) {
+          const liveDetailsMatch = html.match(/"liveBroadcastDetails":\{([^}]+)\}/);
+          const isLiveNowFlag = liveDetailsMatch ? /"isLiveNow":true/.test(liveDetailsMatch[1]) : false;
+          const hasEndTimestamp = liveDetailsMatch ? /"endTimestamp"/.test(liveDetailsMatch[1]) : false;
+          const videoDetailsMatch = html.match(new RegExp(`"videoId":"${videoId}"[\\s\\S]{0,600}"isLive":true`));
+          isLive = (isLiveNowFlag && !hasEndTimestamp) || Boolean(videoDetailsMatch && !hasEndTimestamp);
+        }
+
+        if (!orientation) {
+          const fmtMatch = html.match(/"width":(\d+),"height":(\d+)/);
+          if (fmtMatch) {
+            const w = Number(fmtMatch[1]);
+            const h = Number(fmtMatch[2]);
+            if (w > 0 && h > 0 && w !== h) {
+              width = w;
+              height = h;
+              orientation = h > w ? 'vertical' : 'horizontal';
+              method = 'stream_dimensions';
+            }
+          }
+        }
+
+        if (!orientation) {
+          const ogW = html.match(/property="og:video:width"\s+content="(\d+)"/i);
+          const ogH = html.match(/property="og:video:height"\s+content="(\d+)"/i);
+          if (ogW && ogH) {
+            const w = Number(ogW[1]);
+            const h = Number(ogH[1]);
+            if (w > 0 && h > 0 && w !== h) {
+              width = w;
+              height = h;
+              orientation = h > w ? 'vertical' : 'horizontal';
+              method = 'og_video';
+            }
+          }
+        }
+
+        if (!orientation && (/"isShortsEligible":true/.test(html) || /"isVertical":true/.test(html))) {
+          orientation = 'vertical';
+          method = 'shorts_flag';
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!orientation) {
+    const isVerticalHint = /shorts|vertical|movil|móvil|9:16/i.test(fallbackTitle);
+    orientation = isVerticalHint ? 'vertical' : 'horizontal';
+    method = 'title_fallback';
+  }
+
+  return { isLive, orientation, method, width, height };
 }
 
 /**
  * Detecta automáticamente TODOS los directos activos de un canal de YouTube
  * (solo con la URL del canal o @usuario) e identifica cuál es Horizontal (16:9)
- * y cuál es Vertical (9:16 / Shorts) usando las dimensiones reales del vídeo.
+ * y cuál es Vertical (9:16 / Shorts).
  */
 export async function discoverYouTubeLives(channelInput) {
   const handle = normalizeYouTubeChannel(channelInput);
@@ -162,60 +222,81 @@ export async function discoverYouTubeLives(channelInput) {
 
   // 1. Scan /streams tab (lists ALL simultaneous active live broadcasts)
   try {
-    const res = await fetch(`https://www.youtube.com/${handle}/streams`, {
+    const res = await fetch(`https://www.youtube.com/${handle}/streams?hl=en`, {
       headers: YT_HEADERS,
       signal: AbortSignal.timeout(12_000),
     });
     if (res.ok) {
       const html = await res.text();
-      const dataMatch = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/s)
-        || html.match(/window\["ytInitialData"\]\s*=\s*(\{.+?\});/s);
-      if (dataMatch) {
-        try {
-          const initialData = JSON.parse(dataMatch[1]);
-          const walk = (node) => {
-            if (!node || typeof node !== 'object') return;
-            if (Array.isArray(node)) {
-              for (const item of node) walk(item);
-              return;
+      const initialData =
+        extractJsonObject(html, 'var ytInitialData =') ||
+        extractJsonObject(html, 'window["ytInitialData"] =');
+
+      if (initialData) {
+        const walk = (node) => {
+          if (!node || typeof node !== 'object') return;
+          if (Array.isArray(node)) {
+            for (const item of node) walk(item);
+            return;
+          }
+
+          // Standard videoRenderer
+          const vr = node.videoRenderer;
+          if (vr && vr.videoId && !foundMap.has(vr.videoId)) {
+            const badges = vr.badges || [];
+            const overlays = vr.thumbnailOverlays || [];
+            const isLiveBadge = badges.some((b) =>
+              b?.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'
+              || /^(live|en directo|directo|en vivo)$/i.test((b?.metadataBadgeRenderer?.label || '').trim())
+            );
+            const isLiveOverlay = overlays.some((o) =>
+              o?.thumbnailOverlayTimeStatusRenderer?.style === 'LIVE'
+              || /^(live|en directo|directo)$/i.test((o?.thumbnailOverlayTimeStatusRenderer?.text?.simpleText || '').trim())
+            );
+            // Also check viewCountText ("watching" / "viendo") which ONLY exists on active LIVE streams!
+            const viewText = vr.viewCountText?.runs?.map((r) => r.text).join('') || vr.viewCountText?.simpleText || '';
+            const isWatchingNow = /watching|viendo|espectadores/i.test(viewText) && !vr.publishedTimeText;
+
+            if (isLiveBadge || isLiveOverlay || isWatchingNow) {
+              const title = vr.title?.runs?.map((r) => r.text).join('') || vr.title?.simpleText || 'Directo YouTube';
+              foundMap.set(vr.videoId, {
+                videoId: vr.videoId,
+                url: `https://www.youtube.com/watch?v=${vr.videoId}`,
+                title,
+                fromStreamsLive: true,
+              });
             }
-            const vr = node.videoRenderer;
-            if (vr && vr.videoId && !foundMap.has(vr.videoId)) {
-              const badges = vr.badges || [];
-              const overlays = vr.thumbnailOverlays || [];
-              const isLiveBadge = badges.some((b) =>
-                b?.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'
-                || /live|directo|en vivo/i.test(b?.metadataBadgeRenderer?.label || '')
-              );
-              const isLiveOverlay = overlays.some((o) =>
-                o?.thumbnailOverlayTimeStatusRenderer?.style === 'LIVE'
-              );
-              if (isLiveBadge || isLiveOverlay) {
-                const title = vr.title?.runs?.map((r) => r.text).join('') || vr.title?.simpleText || 'Directo YouTube';
-                foundMap.set(vr.videoId, {
-                  videoId: vr.videoId,
-                  url: `https://www.youtube.com/watch?v=${vr.videoId}`,
-                  title,
-                });
-              }
+          }
+
+          // Newer lockupViewModel format (used increasingly by YouTube in 2025/2026)
+          const lvm = node.lockupViewModel;
+          if (lvm && lvm.contentId && /^[a-zA-Z0-9_-]{11}$/.test(lvm.contentId) && !foundMap.has(lvm.contentId)) {
+            const serialized = JSON.stringify(lvm);
+            if (/THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE|"LIVE"|"EN DIRECTO"|watching/i.test(serialized) && !/UPCOMING|PREMIERE/i.test(serialized)) {
+              const title = lvm.metadata?.lockupMetadataViewModel?.title?.content || 'Directo YouTube';
+              foundMap.set(lvm.contentId, {
+                videoId: lvm.contentId,
+                url: `https://www.youtube.com/watch?v=${lvm.contentId}`,
+                title,
+                fromStreamsLive: true,
+              });
             }
-            for (const key of Object.keys(node)) {
-              walk(node[key]);
-            }
-          };
-          walk(initialData);
-        } catch {
-          // ignore JSON parse issues
-        }
+          }
+
+          for (const key of Object.keys(node)) {
+            walk(node[key]);
+          }
+        };
+        walk(initialData);
       }
     }
   } catch {
     // continue to /live fallback
   }
 
-  // 2. Also check /live endpoint (strictly verify canonical videoId + isLiveNow)
+  // 2. Also check /live endpoint (catches primary live if /streams hasn't indexed it yet)
   try {
-    const liveRes = await fetch(`https://www.youtube.com/${handle}/live`, {
+    const liveRes = await fetch(`https://www.youtube.com/${handle}/live?hl=en`, {
       headers: YT_HEADERS,
       signal: AbortSignal.timeout(10_000),
     });
@@ -230,6 +311,7 @@ export async function discoverYouTubeLives(channelInput) {
           videoId: canonicalMatch[1],
           url: `https://www.youtube.com/watch?v=${canonicalMatch[1]}`,
           title: titleMatch ? titleMatch[1] : 'Directo YouTube',
+          fromStreamsLive: true,
         });
       }
     }
@@ -237,14 +319,16 @@ export async function discoverYouTubeLives(channelInput) {
     // ignore
   }
 
-  // 3. Verify each candidate is ACTUALLY LIVE right now & detect exact orientation (vertical vs horizontal)
+  // 3. Detect exact orientation (vertical vs horizontal) for each active live stream in parallel
   const entries = Array.from(foundMap.values());
   const inspected = await Promise.all(
     entries.map(async (item) => {
-      const info = await inspectYouTubeVideo(item.videoId, item.title);
+      const info = await inspectYouTubeVideo(item.videoId, item.title, item.fromStreamsLive);
       if (!info.isLive) return null;
       return {
-        ...item,
+        videoId: item.videoId,
+        url: item.url,
+        title: item.title,
         orientation: info.orientation,
         orientationHint: info.orientation,
         orientationMethod: info.method,

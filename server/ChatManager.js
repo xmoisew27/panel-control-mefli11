@@ -152,8 +152,13 @@ export class ChatManager extends EventEmitter {
     this.ytSyncInFlight = true;
     try {
       const lives = await discoverYouTubeLives(channel);
-      const horiz = lives.find((l) => l.orientation === 'horizontal') || null;
-      const vert = lives.find((l) => l.orientation === 'vertical') || null;
+      let horiz = lives.find((l) => l.orientation === 'horizontal') || null;
+      let vert = lives.find((l) => l.orientation === 'vertical') || null;
+      // Guarantee BOTH simultaneous streams connect even if both have ambiguous orientation
+      if (lives.length >= 2) {
+        if (!horiz) horiz = lives.find((l) => l !== vert) || null;
+        if (!vert) vert = lives.find((l) => l !== horiz) || null;
+      }
       const connected = {};
 
       if (horiz) {
