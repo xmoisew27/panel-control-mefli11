@@ -1,8 +1,10 @@
 import WebSocket from 'ws';
 import { BaseAdapter } from './BaseAdapter.js';
 
-const KICK_PUSHER_URL =
-  'wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false';
+const KICK_PUSHER_URLS = [
+  'wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false',
+  'wss://ws-us2.pusher.com/app/eb1d5f283081a78b932c?protocol=7&client=js&version=8.4.0-rc2&flash=false',
+];
 
 const KICK_COLORS = [
   '#53FC18', '#00E701', '#38BDF8', '#F472B6',
@@ -56,6 +58,7 @@ export class KickAdapter extends BaseAdapter {
     this.slug = '';
     this.chatroomId = null;
     this.channelId = null;
+    this.pusherIndex = 0;
   }
 
   cleanSlug(input) {
@@ -96,35 +99,38 @@ export class KickAdapter extends BaseAdapter {
     await this.disconnect();
     const slug = this.cleanSlug(config.channel);
     const manualChatroomId = config.chatroomId ? String(config.chatroomId).trim() : '';
+    const manualChannelId = config.channelId ? String(config.channelId).trim() : '';
 
     if (!slug && !manualChatroomId) {
       this.setStatus('disconnected', null, { viewers: null, meta: {} });
       return;
     }
 
-    this.config = { ...config, channel: slug, chatroomId: manualChatroomId };
+    this.config = { ...config, channel: slug, chatroomId: manualChatroomId, channelId: manualChannelId };
     this.slug = slug;
     this.manualClose = false;
     this.chatroomId = manualChatroomId || null;
-    this.channelId = null;
+    this.channelId = manualChannelId || null;
+    this.pusherIndex = 0;
 
     this.setStatus('connecting', null, { meta: { channel: slug, chatroomId: manualChatroomId } });
 
-    // Try resolving via Kick API if chatroomId not provided (or to grab viewer count)
+    // Try resolving via Kick API (to get viewer count / live status, or chatroomId if not provided)
     if (slug) {
       try {
         const info = await this.resolveChannel(slug);
         if (info.chatroomId && !this.chatroomId) {
           this.chatroomId = String(info.chatroomId);
         }
-        this.channelId = info.channelId ? String(info.channelId) : null;
+        if (info.channelId && !this.channelId) {
+          this.channelId = String(info.channelId);
+        }
         this.setStatus('connecting', null, {
           viewers: info.viewers,
           meta: { channel: slug, chatroomId: this.chatroomId, live: info.live, title: info.title },
         });
-      } catch (err) {
+      } catch {
         if (!this.chatroomId) {
-          // Don't show alarming error when Kick API blocks or channel is offline; retry quietly
           this.setStatus('offline', null, {
             viewers: null,
             meta: { channel: slug, live: false, note: 'No está en live' },
@@ -147,8 +153,9 @@ export class KickAdapter extends BaseAdapter {
   _openSocket() {
     if (this.manualClose || !this.chatroomId) return;
 
+    const url = KICK_PUSHER_URLS[this.pusherIndex % KICK_PUSHER_URLS.length];
     try {
-      this.ws = new WebSocket(KICK_PUSHER_URL);
+      this.ws = new WebSocket(url);
     } catch (err) {
       this.setStatus('error', `Error abriendo WebSocket de Kick: ${err.message}`);
       this._scheduleReconnect();
@@ -185,8 +192,14 @@ export class KickAdapter extends BaseAdapter {
 
       if (frame.event === 'pusher_internal:subscription_succeeded') {
         this.setStatus('connected', null, {
-          meta: { channel: this.slug, chatroomId: this.chatroomId },
+          meta: { channel: this.slug, chatroomId: this.chatroomId, chatReady: true },
         });
+        return;
+      }
+
+      if (frame.event === 'pusher:error') {
+        // Rotate to fallback Pusher app key on error (e.g. 4001)
+        this.pusherIndex = (this.pusherIndex + 1) % KICK_PUSHER_URLS.length;
         return;
       }
 
@@ -213,6 +226,10 @@ export class KickAdapter extends BaseAdapter {
         const badges = rawBadges.map((b) => String(b.type || '').toLowerCase()).filter(Boolean);
         const content = String(payload.content || '');
 
+        if (!this.meta?.live) {
+          this.setStatus('connected', null, { meta: { live: true } });
+        }
+
         this.emitMessage({
           id: payload.id || undefined,
           author: username,
@@ -232,6 +249,10 @@ export class KickAdapter extends BaseAdapter {
       if (frame.event === 'App\\Events\\SubscriptionEvent') {
         const author = payload.username || 'Alguien';
         const months = payload.months || 1;
+        if (!this.meta?.live) {
+          this.setStatus('connected', null, { meta: { live: true } });
+        }
+
         this.emitMessage({
           author,
           authorColor: '#53FC18',
@@ -253,6 +274,10 @@ export class KickAdapter extends BaseAdapter {
       if (frame.event === 'App\\Events\\GiftedSubscriptionsEvent') {
         const gifter = payload.gifter_username || 'Anónimo';
         const count = Array.isArray(payload.gifted_usernames) ? payload.gifted_usernames.length : 1;
+        if (!this.meta?.live) {
+          this.setStatus('connected', null, { meta: { live: true } });
+        }
+
         this.emitMessage({
           author: gifter,
           authorColor: '#53FC18',
@@ -282,9 +307,12 @@ export class KickAdapter extends BaseAdapter {
       }
     });
 
-    this.ws.on('close', () => {
+    this.ws.on('close', (code) => {
       this._clearPing();
       if (!this.manualClose) {
+        if (code === 4001 || code === 4004) {
+          this.pusherIndex = (this.pusherIndex + 1) % KICK_PUSHER_URLS.length;
+        }
         this.setStatus('offline', null, { meta: { channel: this.slug, live: false, note: 'No está en live' } });
         this._scheduleReconnect();
       }

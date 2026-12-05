@@ -21,7 +21,8 @@ export function getDefaultConfig() {
     },
     kick: {
       channel: process.env.KICK_CHANNEL || 'mefli11',
-      chatroomId: process.env.KICK_CHATROOM_ID || '',
+      chatroomId: process.env.KICK_CHATROOM_ID || '65192585',
+      channelId: process.env.KICK_CHANNEL_ID || '65480996',
     },
     tiktok: {
       username: process.env.TIKTOK_USERNAME || 'mefli11',

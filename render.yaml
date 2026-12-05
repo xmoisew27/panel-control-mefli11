@@ -16,5 +16,9 @@ services:
         value: mefli11
       - key: KICK_CHANNEL
         value: mefli11
+      - key: KICK_CHATROOM_ID
+        value: "65192585"
+      - key: KICK_CHANNEL_ID
+        value: "65480996"
       - key: YT_CHANNEL_HANDLE
         value: https://www.youtube.com/@mefli11
