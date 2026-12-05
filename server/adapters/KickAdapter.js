@@ -1,10 +1,12 @@
-import WebSocket from 'ws';
 import { BaseAdapter } from './BaseAdapter.js';
 
-const KICK_PUSHER_URLS = [
-  'wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0-rc2&flash=false',
-  'wss://ws-us2.pusher.com/app/eb1d5f283081a78b932c?protocol=7&client=js&version=8.4.0-rc2&flash=false',
-];
+const KICK_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  Origin: 'https://kick.com',
+  Referer: 'https://kick.com/',
+};
 
 const KICK_COLORS = [
   '#53FC18', '#00E701', '#38BDF8', '#F472B6',
@@ -43,6 +45,11 @@ function parseKickEmotes(content = '') {
   return parts.length > 0 ? parts : [{ type: 'text', value: content }];
 }
 
+/**
+ * KickAdapter — usa los endpoints actuales de Kick (`web.kick.com/api/v1/chat/{channelId}/history`
+ * con respaldo `kick.com/api/v2/channels/{channelId}/messages`), ya que Kick retiró
+ * los antiguos WebSockets públicos de Pusher.
+ */
 export class KickAdapter extends BaseAdapter {
   constructor() {
     super({
@@ -50,15 +57,14 @@ export class KickAdapter extends BaseAdapter {
       platform: 'kick',
       label: 'Kick',
     });
-    this.ws = null;
-    this.pingTimer = null;
-    this.reconnectTimer = null;
+    this.pollTimer = null;
     this.viewerTimer = null;
-    this.manualClose = false;
+    this.stopped = true;
     this.slug = '';
     this.chatroomId = null;
     this.channelId = null;
-    this.pusherIndex = 0;
+    this.seenIds = new Set();
+    this.initialized = false;
   }
 
   cleanSlug(input) {
@@ -74,21 +80,14 @@ export class KickAdapter extends BaseAdapter {
 
   async resolveChannel(slug) {
     const res = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(slug)}`, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'application/json',
-        Referer: `https://kick.com/${slug}`,
-      },
+      headers: KICK_HEADERS,
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return {
-      channelId: data?.id || null,
-      chatroomId: data?.chatroom?.id || null,
+      channelId: data?.id ? String(data.id) : null,
+      chatroomId: data?.chatroom?.id ? String(data.chatroom.id) : null,
       viewers: data?.livestream?.viewer_count ?? (data?.livestream ? 0 : null),
       live: Boolean(data?.livestream),
       title: data?.livestream?.session_title || '',
@@ -101,292 +100,201 @@ export class KickAdapter extends BaseAdapter {
     const manualChatroomId = config.chatroomId ? String(config.chatroomId).trim() : '';
     const manualChannelId = config.channelId ? String(config.channelId).trim() : '';
 
-    if (!slug && !manualChatroomId) {
+    if (!slug && !manualChannelId && !manualChatroomId) {
       this.setStatus('disconnected', null, { viewers: null, meta: {} });
       return;
     }
 
     this.config = { ...config, channel: slug, chatroomId: manualChatroomId, channelId: manualChannelId };
     this.slug = slug;
-    this.manualClose = false;
-    this.chatroomId = manualChatroomId || null;
     this.channelId = manualChannelId || null;
-    this.pusherIndex = 0;
+    this.chatroomId = manualChatroomId || null;
+    this.stopped = false;
+    this.seenIds.clear();
+    this.initialized = false;
 
-    this.setStatus('connecting', null, { meta: { channel: slug, chatroomId: manualChatroomId } });
+    this.setStatus('connecting', null, {
+      meta: { channel: slug, channelId: this.channelId, chatroomId: this.chatroomId },
+    });
 
-    // Try resolving via Kick API (to get viewer count / live status, or chatroomId if not provided)
+    // Try resolving via Kick API (gets channelId, live status, viewers)
     if (slug) {
       try {
         const info = await this.resolveChannel(slug);
-        if (info.chatroomId && !this.chatroomId) {
-          this.chatroomId = String(info.chatroomId);
-        }
-        if (info.channelId && !this.channelId) {
-          this.channelId = String(info.channelId);
-        }
-        this.setStatus('connecting', null, {
+        if (info.channelId) this.channelId = info.channelId;
+        if (info.chatroomId) this.chatroomId = info.chatroomId;
+        this.setStatus(info.live ? 'connected' : 'offline', null, {
           viewers: info.viewers,
-          meta: { channel: slug, chatroomId: this.chatroomId, live: info.live, title: info.title },
+          meta: {
+            channel: slug,
+            channelId: this.channelId,
+            chatroomId: this.chatroomId,
+            live: info.live,
+            title: info.title,
+          },
         });
       } catch {
-        if (!this.chatroomId) {
+        // Cloudflare may block /api/v2/channels from datacenter IPs; proceed directly if we have channelId
+        if (!this.channelId) {
           this.setStatus('offline', null, {
             viewers: null,
             meta: { channel: slug, live: false, note: 'No está en live' },
           });
-          this._scheduleResolveRetry();
+          this._scheduleRetryConnect();
           return;
         }
+        this.setStatus('offline', null, {
+          meta: { channel: slug, channelId: this.channelId, chatroomId: this.chatroomId, live: false },
+        });
       }
     }
 
-    if (!this.chatroomId) {
-      this.setStatus('error', 'No se encontró el Chatroom ID de Kick.');
+    if (!this.channelId) {
+      this.setStatus('offline', null, { meta: { channel: slug, live: false, note: 'No está en live' } });
       return;
     }
 
-    this._openSocket();
+    // Start polling Kick's chat history API (every 2.5s)
+    this._schedulePoll(200);
     if (slug) this._startViewerPolling();
   }
 
-  _openSocket() {
-    if (this.manualClose || !this.chatroomId) return;
+  _schedulePoll(delayMs) {
+    if (this.stopped) return;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = setTimeout(() => this._pollChat(), delayMs);
+  }
 
-    const url = KICK_PUSHER_URLS[this.pusherIndex % KICK_PUSHER_URLS.length];
-    try {
-      this.ws = new WebSocket(url);
-    } catch (err) {
-      this.setStatus('error', `Error abriendo WebSocket de Kick: ${err.message}`);
-      this._scheduleReconnect();
-      return;
+  async _fetchMessages() {
+    const endpoints = [
+      `https://web.kick.com/api/v1/chat/${encodeURIComponent(this.channelId)}/history`,
+      `https://kick.com/api/v2/channels/${encodeURIComponent(this.channelId)}/messages`,
+    ];
+
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          headers: KICK_HEADERS,
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const messages = json?.data?.messages;
+        if (Array.isArray(messages)) {
+          return messages;
+        }
+      } catch {
+        // try next endpoint
+      }
+    }
+    return null;
+  }
+
+  async _pollChat() {
+    if (this.stopped || !this.channelId) return;
+
+    const messages = await this._fetchMessages();
+    if (this.stopped) return;
+
+    if (messages) {
+      // Messages arrive newest-first; sort oldest-first so chat order is natural
+      const ordered = [...messages].sort((a, b) => {
+        const ta = Date.parse(a.created_at || 0) || 0;
+        const tb = Date.parse(b.created_at || 0) || 0;
+        return ta - tb;
+      });
+
+      if (!this.initialized) {
+        // Seed existing old messages so we don't replay history on server restart
+        for (const m of ordered) {
+          if (m.id) this._rememberId(m.id);
+        }
+        this.initialized = true;
+      } else {
+        for (const m of ordered) {
+          if (!m.id || this.seenIds.has(m.id)) continue;
+          this._rememberId(m.id);
+          this._emitKickMessage(m);
+        }
+      }
     }
 
-    this.ws.on('open', () => {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-      this.ws.send(JSON.stringify({
-        event: 'pusher:subscribe',
-        data: { auth: '', channel: `chatrooms.${this.chatroomId}.v2` },
-      }));
-      if (this.channelId) {
-        this.ws.send(JSON.stringify({
-          event: 'pusher:subscribe',
-          data: { auth: '', channel: `channel.${this.channelId}` },
-        }));
-      }
+    this._schedulePoll(2500);
+  }
 
-      this.pingTimer = setInterval(() => {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ event: 'pusher:ping', data: {} }));
-        }
-      }, 60_000);
-    });
+  _emitKickMessage(m) {
+    const sender = m.sender || {};
+    const username = sender.username || 'Usuario Kick';
+    const color = sender.identity?.color || pickColor(username);
+    const rawBadges = sender.identity?.badges || [];
+    const badges = rawBadges.map((b) => String(b.type || '').toLowerCase()).filter(Boolean);
+    const content = String(m.content || '');
+    if (!content) return;
 
-    this.ws.on('message', (raw) => {
-      let frame;
-      try {
-        frame = JSON.parse(raw.toString('utf8'));
-      } catch {
-        return;
-      }
-
-      if (frame.event === 'pusher_internal:subscription_succeeded') {
-        this.setStatus('connected', null, {
-          meta: { channel: this.slug, chatroomId: this.chatroomId, chatReady: true },
-        });
-        return;
-      }
-
-      if (frame.event === 'pusher:error') {
-        // Rotate to fallback Pusher app key on error (e.g. 4001)
-        this.pusherIndex = (this.pusherIndex + 1) % KICK_PUSHER_URLS.length;
-        return;
-      }
-
-      if (frame.event === 'pusher:ping') {
-        this.ws?.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
-        return;
-      }
-
-      let payload = frame.data;
-      if (typeof payload === 'string') {
-        try {
-          payload = JSON.parse(payload);
-        } catch {
-          return;
-        }
-      }
-      if (!payload) return;
-
-      if (frame.event === 'App\\Events\\ChatMessageEvent') {
-        const sender = payload.sender || {};
-        const username = sender.username || 'Usuario Kick';
-        const color = sender.identity?.color || pickColor(username);
-        const rawBadges = sender.identity?.badges || [];
-        const badges = rawBadges.map((b) => String(b.type || '').toLowerCase()).filter(Boolean);
-        const content = String(payload.content || '');
-
-        if (!this.meta?.live) {
-          this.setStatus('connected', null, { meta: { live: true } });
-        }
-
-        this.emitMessage({
-          id: payload.id || undefined,
-          author: username,
-          authorColor: color,
-          badges,
-          text: content.replace(/\[emote:\d+:([^\]]+)\]/g, '$1'),
-          parts: parseKickEmotes(content),
-          timestamp: payload.created_at ? Date.parse(payload.created_at) || Date.now() : Date.now(),
-          isBroadcaster: badges.includes('broadcaster'),
-          isMod: badges.includes('moderator'),
-          isVip: badges.includes('vip') || badges.includes('og'),
-          isSubscriber: badges.includes('subscriber') || badges.includes('founder'),
-        });
-        return;
-      }
-
-      if (frame.event === 'App\\Events\\SubscriptionEvent') {
-        const author = payload.username || 'Alguien';
-        const months = payload.months || 1;
-        if (!this.meta?.live) {
-          this.setStatus('connected', null, { meta: { live: true } });
-        }
-
-        this.emitMessage({
-          author,
-          authorColor: '#53FC18',
-          badges: ['subscriber'],
-          text: `Se ha suscrito en Kick (${months} ${months === 1 ? 'mes' : 'meses'})`,
-          isSubscriber: true,
-          highlightType: 'sub',
-          highlightAmount: `Sub Kick (${months}m)`,
-        });
-        this.emitActivity({
-          type: 'sub',
-          author,
-          amount: `${months}m`,
-          message: `Suscripción en Kick`,
-        });
-        return;
-      }
-
-      if (frame.event === 'App\\Events\\GiftedSubscriptionsEvent') {
-        const gifter = payload.gifter_username || 'Anónimo';
-        const count = Array.isArray(payload.gifted_usernames) ? payload.gifted_usernames.length : 1;
-        if (!this.meta?.live) {
-          this.setStatus('connected', null, { meta: { live: true } });
-        }
-
-        this.emitMessage({
-          author: gifter,
-          authorColor: '#53FC18',
-          badges: ['subscriber'],
-          text: `Regaló ${count} suscripciones en Kick`,
-          highlightType: 'gift',
-          highlightAmount: `${count} subs regaladas`,
-        });
-        this.emitActivity({
-          type: 'gift',
-          author: gifter,
-          amount: `${count} subs`,
-          message: `Regaló ${count} suscripciones en Kick`,
-        });
-        return;
-      }
-
-      if (frame.event === 'App\\Events\\StreamHostEvent') {
-        const host = payload.host_username || 'Alguien';
-        const viewers = payload.number_viewers || 0;
-        this.emitActivity({
-          type: 'raid',
-          author: host,
-          amount: `${viewers} viewers`,
-          message: `Host en Kick con ${viewers} espectadores`,
-        });
-      }
-    });
-
-    this.ws.on('close', (code) => {
-      this._clearPing();
-      if (!this.manualClose) {
-        if (code === 4001 || code === 4004) {
-          this.pusherIndex = (this.pusherIndex + 1) % KICK_PUSHER_URLS.length;
-        }
-        this.setStatus('offline', null, { meta: { channel: this.slug, live: false, note: 'No está en live' } });
-        this._scheduleReconnect();
-      }
-    });
-
-    this.ws.on('error', () => {
-      // Handled quietly on close/reconnect so offline channels don't spam errors
+    this.emitMessage({
+      id: m.id,
+      author: username,
+      authorColor: color,
+      badges,
+      text: content.replace(/\[emote:\d+:([^\]]+)\]/g, '$1'),
+      parts: parseKickEmotes(content),
+      timestamp: m.created_at ? Date.parse(m.created_at) || Date.now() : Date.now(),
+      isBroadcaster: badges.includes('broadcaster'),
+      isMod: badges.includes('moderator'),
+      isVip: badges.includes('vip') || badges.includes('og'),
+      isSubscriber: badges.includes('subscriber') || badges.includes('founder'),
     });
   }
 
+  _rememberId(id) {
+    this.seenIds.add(id);
+    if (this.seenIds.size > 1000) {
+      const first = this.seenIds.values().next().value;
+      this.seenIds.delete(first);
+    }
+  }
+
   _startViewerPolling() {
-    this._clearViewerPolling();
+    if (this.viewerTimer) clearInterval(this.viewerTimer);
     this.viewerTimer = setInterval(async () => {
-      if (this.manualClose || !this.slug) return;
+      if (this.stopped || !this.slug) return;
       try {
         const info = await this.resolveChannel(this.slug);
-        this.setStatus(this.status, this.error, {
+        this.setStatus(info.live ? 'connected' : 'offline', null, {
           viewers: info.viewers,
-          meta: { channel: this.slug, chatroomId: this.chatroomId, live: info.live, title: info.title },
+          meta: {
+            channel: this.slug,
+            channelId: this.channelId,
+            chatroomId: this.chatroomId,
+            live: info.live,
+            title: info.title,
+          },
         });
       } catch {
-        // Optional viewer polling; ignore if Cloudflare blocks datacenter IP
+        // Ignore transient Cloudflare blocks on viewer polling; chat history keeps working
       }
     }, 60_000);
   }
 
-  _scheduleResolveRetry() {
-    if (this.reconnectTimer || this.manualClose) return;
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      if (!this.manualClose && this.slug) {
+  _scheduleRetryConnect() {
+    if (this.pollTimer || this.stopped) return;
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
+      if (!this.stopped && this.slug) {
         this.connect(this.config).catch(() => {});
       }
     }, 60_000);
   }
 
-  _scheduleReconnect() {
-    if (this.reconnectTimer || this.manualClose) return;
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      this._openSocket();
-    }, 15_000);
-  }
-
-  _clearPing() {
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
+  async disconnect() {
+    this.stopped = true;
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
     }
-  }
-
-  _clearViewerPolling() {
     if (this.viewerTimer) {
       clearInterval(this.viewerTimer);
       this.viewerTimer = null;
-    }
-  }
-
-  async disconnect() {
-    this.manualClose = true;
-    this._clearPing();
-    this._clearViewerPolling();
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.ws) {
-      try {
-        this.ws.removeAllListeners();
-        this.ws.close();
-      } catch {
-        // ignore
-      }
-      this.ws = null;
     }
     this.setStatus('disconnected', null, { viewers: null, meta: {} });
   }
