@@ -73,10 +73,10 @@ export function normalizeYouTubeChannel(channelInput) {
 }
 
 /**
- * Comprueba la orientación REAL (vertical 9:16 vs horizontal 16:9) de un directo
- * consultando sus metadatos reales de vídeo (dimensiones del stream / og:video / Shorts).
+ * Comprueba si un vídeo de YouTube está REALMENTE EN DIRECTO AHORA MISMO
+ * y devuelve su orientación real (vertical 9:16 vs horizontal 16:9).
  */
-export async function detectStreamOrientation(videoId, fallbackTitle = '') {
+export async function inspectYouTubeVideo(videoId, fallbackTitle = '') {
   try {
     const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
       headers: YT_HEADERS,
@@ -85,6 +85,17 @@ export async function detectStreamOrientation(videoId, fallbackTitle = '') {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await res.text();
 
+    // Verify strictly that THIS videoId is currently LIVE (not an ended VOD or scheduled stream)
+    const liveDetailsMatch = html.match(/"liveBroadcastDetails":\{([^}]+)\}/);
+    const isLiveNowFlag = liveDetailsMatch ? /"isLiveNow":true/.test(liveDetailsMatch[1]) : false;
+    const hasEndTimestamp = liveDetailsMatch ? /"endTimestamp"/.test(liveDetailsMatch[1]) : false;
+    const videoDetailsMatch = html.match(new RegExp(`"videoId":"${videoId}"[\\s\\S]{0,600}"isLive":true`));
+    const isActuallyLive = (isLiveNowFlag && !hasEndTimestamp) || Boolean(videoDetailsMatch && !hasEndTimestamp);
+
+    if (!isActuallyLive) {
+      return { isLive: false, orientation: 'horizontal', method: 'offline' };
+    }
+
     // 1. Check real video stream dimensions from ytInitialPlayerResponse (streamingData / adaptiveFormats)
     const fmtMatch = html.match(/"width":(\d+),"height":(\d+)/);
     if (fmtMatch) {
@@ -92,6 +103,7 @@ export async function detectStreamOrientation(videoId, fallbackTitle = '') {
       const h = Number(fmtMatch[2]);
       if (w > 0 && h > 0 && w !== h) {
         return {
+          isLive: true,
           orientation: h > w ? 'vertical' : 'horizontal',
           method: 'stream_dimensions',
           width: w,
@@ -100,7 +112,7 @@ export async function detectStreamOrientation(videoId, fallbackTitle = '') {
       }
     }
 
-    // 2. Check OpenGraph video dimensions (<meta property="og:video:width" content="...">)
+    // 2. Check OpenGraph video dimensions
     const ogW = html.match(/property="og:video:width"\s+content="(\d+)"/i);
     const ogH = html.match(/property="og:video:height"\s+content="(\d+)"/i);
     if (ogW && ogH) {
@@ -108,6 +120,7 @@ export async function detectStreamOrientation(videoId, fallbackTitle = '') {
       const h = Number(ogH[1]);
       if (w > 0 && h > 0 && w !== h) {
         return {
+          isLive: true,
           orientation: h > w ? 'vertical' : 'horizontal',
           method: 'og_video',
           width: w,
@@ -122,17 +135,18 @@ export async function detectStreamOrientation(videoId, fallbackTitle = '') {
       /"isVertical":true/.test(html) ||
       /youtube\.com\/shorts\//.test(html)
     ) {
-      return { orientation: 'vertical', method: 'shorts_flag' };
+      return { isLive: true, orientation: 'vertical', method: 'shorts_flag' };
     }
-  } catch {
-    // Fallback to title hint below
-  }
 
-  const isVerticalHint = /shorts|vertical|movil|móvil|9:16/i.test(fallbackTitle);
-  return {
-    orientation: isVerticalHint ? 'vertical' : 'horizontal',
-    method: 'title_fallback',
-  };
+    const isVerticalHint = /shorts|vertical|movil|móvil|9:16/i.test(fallbackTitle);
+    return {
+      isLive: true,
+      orientation: isVerticalHint ? 'vertical' : 'horizontal',
+      method: 'title_fallback',
+    };
+  } catch {
+    return { isLive: false, orientation: 'horizontal', method: 'error' };
+  }
 }
 
 /**
@@ -199,7 +213,7 @@ export async function discoverYouTubeLives(channelInput) {
     // continue to /live fallback
   }
 
-  // 2. Also check /live endpoint (catches primary live if /streams hasn't indexed it yet)
+  // 2. Also check /live endpoint (strictly verify canonical videoId + isLiveNow)
   try {
     const liveRes = await fetch(`https://www.youtube.com/${handle}/live`, {
       headers: YT_HEADERS,
@@ -207,13 +221,14 @@ export async function discoverYouTubeLives(channelInput) {
     });
     if (liveRes.ok) {
       const liveHtml = await liveRes.text();
-      const isLiveNow = /"isLiveNow":true/.test(liveHtml) || /"isLive":true/.test(liveHtml);
-      const vidMatch = liveHtml.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
-      if (isLiveNow && vidMatch && !foundMap.has(vidMatch[1])) {
+      const canonicalMatch = liveHtml.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})"/);
+      const liveDetails = liveHtml.match(/"liveBroadcastDetails":\{([^}]+)\}/);
+      const isLiveNow = liveDetails && /"isLiveNow":true/.test(liveDetails[1]) && !/"endTimestamp"/.test(liveDetails[1]);
+      if (isLiveNow && canonicalMatch && !foundMap.has(canonicalMatch[1])) {
         const titleMatch = liveHtml.match(/<title>(.+?) - YouTube<\/title>/);
-        foundMap.set(vidMatch[1], {
-          videoId: vidMatch[1],
-          url: `https://www.youtube.com/watch?v=${vidMatch[1]}`,
+        foundMap.set(canonicalMatch[1], {
+          videoId: canonicalMatch[1],
+          url: `https://www.youtube.com/watch?v=${canonicalMatch[1]}`,
           title: titleMatch ? titleMatch[1] : 'Directo YouTube',
         });
       }
@@ -222,11 +237,12 @@ export async function discoverYouTubeLives(channelInput) {
     // ignore
   }
 
-  // 3. Determine exact orientation (vertical vs horizontal) for each live stream in parallel
+  // 3. Verify each candidate is ACTUALLY LIVE right now & detect exact orientation (vertical vs horizontal)
   const entries = Array.from(foundMap.values());
-  const enriched = await Promise.all(
+  const inspected = await Promise.all(
     entries.map(async (item) => {
-      const info = await detectStreamOrientation(item.videoId, item.title);
+      const info = await inspectYouTubeVideo(item.videoId, item.title);
+      if (!info.isLive) return null;
       return {
         ...item,
         orientation: info.orientation,
@@ -238,7 +254,7 @@ export async function discoverYouTubeLives(channelInput) {
     })
   );
 
-  return enriched;
+  return inspected.filter(Boolean);
 }
 
 function parseMessageRuns(runs = []) {

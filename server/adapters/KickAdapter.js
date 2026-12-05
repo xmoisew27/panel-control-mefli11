@@ -124,10 +124,12 @@ export class KickAdapter extends BaseAdapter {
         });
       } catch (err) {
         if (!this.chatroomId) {
-          this.setStatus(
-            'error',
-            `Kick bloqueó la búsqueda automática (${err.message}). Introduce el Chatroom ID en Ajustes para conectar directo.`
-          );
+          // Don't show alarming error when Kick API blocks or channel is offline; retry quietly
+          this.setStatus('offline', null, {
+            viewers: null,
+            meta: { channel: slug, live: false, note: 'No está en live' },
+          });
+          this._scheduleResolveRetry();
           return;
         }
       }
@@ -283,15 +285,13 @@ export class KickAdapter extends BaseAdapter {
     this.ws.on('close', () => {
       this._clearPing();
       if (!this.manualClose) {
-        this.setStatus('connecting', 'Reconectando con Kick...');
+        this.setStatus('offline', null, { meta: { channel: this.slug, live: false, note: 'No está en live' } });
         this._scheduleReconnect();
       }
     });
 
-    this.ws.on('error', (err) => {
-      if (!this.manualClose) {
-        this.setStatus('error', `Error WebSocket Kick: ${err.message}`);
-      }
+    this.ws.on('error', () => {
+      // Handled quietly on close/reconnect so offline channels don't spam errors
     });
   }
 
@@ -311,12 +311,22 @@ export class KickAdapter extends BaseAdapter {
     }, 60_000);
   }
 
+  _scheduleResolveRetry() {
+    if (this.reconnectTimer || this.manualClose) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.manualClose && this.slug) {
+        this.connect(this.config).catch(() => {});
+      }
+    }, 60_000);
+  }
+
   _scheduleReconnect() {
     if (this.reconnectTimer || this.manualClose) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this._openSocket();
-    }, 5000);
+    }, 15_000);
   }
 
   _clearPing() {

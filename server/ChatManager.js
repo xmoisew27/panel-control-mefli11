@@ -3,6 +3,7 @@ import { TwitchAdapter } from './adapters/TwitchAdapter.js';
 import { YouTubeAdapter, discoverYouTubeLives, normalizeYouTubeChannel } from './adapters/YouTubeAdapter.js';
 import { KickAdapter } from './adapters/KickAdapter.js';
 import { TikTokAdapter } from './adapters/TikTokAdapter.js';
+import { EmoteService } from './EmoteService.js';
 import { loadConfig, saveConfig, sanitizeConfigForClient } from './configStore.js';
 
 const MAX_MESSAGES = 300;
@@ -16,6 +17,10 @@ export class ChatManager extends EventEmitter {
     this.activity = [];
     this.spotlight = null;
     this.channelAvatar = null;
+    this.seenAuthors = new Set();
+    this.emoteService = new EmoteService();
+    this.poll = null;
+    this.pollVoters = new Map(); // voterKey -> optionIndex
     this.messageTimestamps = [];
     this.messageCounts = {
       twitch: 0,
@@ -59,6 +64,7 @@ export class ChatManager extends EventEmitter {
     await Promise.allSettled(tasks);
     this._setupYouTubeAutoWatcher();
     this.refreshChannelAvatar().catch(() => {});
+    this.emoteService.loadForChannel(this.config.twitch?.channel).catch(() => {});
   }
 
   async refreshChannelAvatar() {
@@ -147,12 +153,16 @@ export class ChatManager extends EventEmitter {
         this.config.youtube.horizontalUrl = horiz.url;
         await this.adapters.youtube_h.connect({ url: horiz.url });
         connected.horizontal = horiz;
+      } else if (!horiz && this.adapters.youtube_h.status !== 'connected') {
+        this.adapters.youtube_h.setStatus('offline', null, { viewers: null, meta: { live: false, note: 'No está en live' } });
       }
 
       if (vert && (this.adapters.youtube_v.videoId !== vert.videoId || this.adapters.youtube_v.status !== 'connected')) {
         this.config.youtube.verticalUrl = vert.url;
         await this.adapters.youtube_v.connect({ url: vert.url });
         connected.vertical = vert;
+      } else if (!vert && this.adapters.youtube_v.status !== 'connected') {
+        this.adapters.youtube_v.setStatus('offline', null, { viewers: null, meta: { live: false, note: 'No está en live' } });
       }
 
       if (connected.horizontal || connected.vertical) {
@@ -167,6 +177,24 @@ export class ChatManager extends EventEmitter {
   }
 
   _onMessage(msg) {
+    // 1. Enrich with 7TV / BTTV / FFZ emotes
+    msg.parts = this.emoteService.enrichParts(msg.parts);
+
+    // 2. Mark "1er mensaje" for first-time chatters in this session
+    const authorKey = `${msg.sourceId}:${String(msg.author || '').toLowerCase()}`;
+    if (authorKey && !this.seenAuthors.has(authorKey)) {
+      this.seenAuthors.add(authorKey);
+      msg.isFirstMessage = true;
+      if (this.seenAuthors.size > 5000) this.seenAuthors.clear();
+    } else {
+      msg.isFirstMessage = false;
+    }
+
+    // 3. Process multiplatform poll votes (!1, !2, !3, !4 or 1, 2, 3, 4)
+    if (this.poll && this.poll.active && msg.text) {
+      this._tryRegisterPollVote(authorKey, msg.text);
+    }
+
     this.messages.push(msg);
     if (this.messages.length > MAX_MESSAGES) {
       this.messages.shift();
@@ -224,6 +252,76 @@ export class ChatManager extends EventEmitter {
     return out;
   }
 
+  getPollState() {
+    if (!this.poll) return null;
+    return {
+      id: this.poll.id,
+      question: this.poll.question,
+      active: this.poll.active,
+      options: this.poll.options.map((o) => ({ ...o })),
+      totalVotes: this.poll.totalVotes,
+      createdAt: this.poll.createdAt,
+    };
+  }
+
+  startPoll({ question, options }) {
+    const q = String(question || '').trim();
+    const cleanOpts = (Array.isArray(options) ? options : [])
+      .map((o) => String(o || '').trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    if (!q) throw new Error('Escribe una pregunta para la encuesta.');
+    if (cleanOpts.length < 2) throw new Error('Añade al menos 2 opciones.');
+
+    this.pollVoters.clear();
+    this.poll = {
+      id: `poll-${Date.now()}`,
+      question: q,
+      active: true,
+      options: cleanOpts.map((label, idx) => ({ index: idx + 1, label, votes: 0 })),
+      totalVotes: 0,
+      createdAt: Date.now(),
+    };
+    const state = this.getPollState();
+    this.emit('broadcast', { type: 'poll_update', data: state });
+    return state;
+  }
+
+  endPoll() {
+    if (!this.poll) return null;
+    this.poll.active = false;
+    const state = this.getPollState();
+    this.emit('broadcast', { type: 'poll_update', data: state });
+    return state;
+  }
+
+  clearPoll() {
+    this.poll = null;
+    this.pollVoters.clear();
+    this.emit('broadcast', { type: 'poll_update', data: null });
+    return null;
+  }
+
+  _tryRegisterPollVote(voterKey, text) {
+    const m = String(text).trim().match(/^!?([1-4])(?:\s|$)/);
+    if (!m) return;
+    const optIndex = Number(m[1]);
+    const option = this.poll.options.find((o) => o.index === optIndex);
+    if (!option) return;
+
+    const prevIndex = this.pollVoters.get(voterKey);
+    if (prevIndex === optIndex) return;
+    if (prevIndex) {
+      const prevOpt = this.poll.options.find((o) => o.index === prevIndex);
+      if (prevOpt && prevOpt.votes > 0) prevOpt.votes--;
+    } else {
+      this.poll.totalVotes++;
+    }
+    this.pollVoters.set(voterKey, optIndex);
+    option.votes++;
+    this.emit('broadcast', { type: 'poll_update', data: this.getPollState() });
+  }
+
   getSnapshot() {
     return {
       config: sanitizeConfigForClient(this.config),
@@ -231,6 +329,7 @@ export class ChatManager extends EventEmitter {
       messages: this.messages.slice(-120),
       activity: this.activity.slice(0, 40),
       spotlight: this.spotlight,
+      poll: this.getPollState(),
       channelAvatar: this.channelAvatar,
       metrics: this.getMetrics(),
     };
@@ -318,6 +417,7 @@ export class ChatManager extends EventEmitter {
       this.config.youtube.channelHandle !== prev.youtube.channelHandle
     ) {
       this.refreshChannelAvatar().catch(() => {});
+      this.emoteService.loadForChannel(this.config.twitch?.channel).catch(() => {});
     }
     this.emit('broadcast', { type: 'config_updated', data: sanitizeConfigForClient(this.config) });
     return this.getSnapshot();

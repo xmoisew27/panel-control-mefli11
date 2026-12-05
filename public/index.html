@@ -79,7 +79,7 @@
 
   <!-- Main 3-Column Studio Grid -->
   <main id="studioGrid" class="studio-grid">
-    <!-- Left Sidebar: Platforms & Quick Connect & OBS Links -->
+    <!-- Left Sidebar: Platforms & OBS Links -->
     <aside class="panel sidebar-left">
       <div class="panel-header">
         <h2>Plataformas</h2>
@@ -93,59 +93,23 @@
       <div class="divider"></div>
 
       <div class="panel-header">
-        <h2>YouTube Automático</h2>
-      </div>
-      <div class="quick-yt">
-        <div class="field">
-          <label for="quickYtChannel">URL del canal de YouTube (solo se pone 1 vez)</label>
-          <div class="input-row">
-            <input id="quickYtChannel" type="text" placeholder="https://youtube.com/@Mefli11" />
-            <button id="btnAutoDiscoverYt" class="btn btn-sm btn-primary" title="Guardar canal y buscar directos Horizontal + Vertical">🔍</button>
-          </div>
-        </div>
-        <p id="discoverFeedback" class="helper-text">Detecta automáticamente cada 45 s qué directo es Horizontal (16:9) y cuál es Vertical (9:16).</p>
-
-        <details style="margin-top:4px;">
-          <summary class="helper-text" style="cursor:pointer; user-select:none;">▸ Enlaces manuales (solo si quieres forzarlos)</summary>
-          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
-            <div class="field">
-              <label for="quickYtH">YouTube Horizontal (16:9)</label>
-              <div class="input-row">
-                <input id="quickYtH" type="text" placeholder="URL o ID del directo horizontal" />
-                <button id="btnConnectYtH" class="btn btn-sm btn-yt-h" title="Conectar YT Horizontal">OK</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="quickYtV">YouTube Vertical (9:16 / Shorts)</label>
-              <div class="input-row">
-                <input id="quickYtV" type="text" placeholder="URL o ID del directo vertical" />
-                <button id="btnConnectYtV" class="btn btn-sm btn-yt-v" title="Conectar YT Vertical">OK</button>
-              </div>
-            </div>
-          </div>
-        </details>
-      </div>
-
-      <div class="divider"></div>
-
-      <div class="panel-header">
         <h2>Overlays para OBS</h2>
       </div>
       <div class="obs-links">
         <div class="obs-card">
           <div class="obs-card-title">💬 Chat en pantalla</div>
-          <p class="helper-text">Añade como Fuente de Navegador en OBS (420×650).</p>
+          <p class="helper-text">Fuente de Navegador en OBS (420×650) con Twitch, YT H, YT V y Kick.</p>
           <div class="obs-actions">
             <button id="btnCopyOverlay" class="btn btn-sm btn-primary">Copiar URL</button>
             <a href="/overlay" target="_blank" class="btn btn-sm btn-ghost">Abrir</a>
           </div>
         </div>
         <div class="obs-card">
-          <div class="obs-card-title">⭐ Mensaje destacado</div>
-          <p class="helper-text">Muestra en grande el mensaje que marques con ⭐ (800×240).</p>
+          <div class="obs-card-title">📊 Encuesta en pantalla</div>
+          <p class="helper-text">Muestra la encuesta activa en OBS (500×320).</p>
           <div class="obs-actions">
-            <button id="btnCopySpotlight" class="btn btn-sm btn-primary">Copiar URL</button>
-            <a href="/spotlight" target="_blank" class="btn btn-sm btn-ghost">Abrir</a>
+            <button id="btnCopyPoll" class="btn btn-sm btn-primary">Copiar URL</button>
+            <a href="/poll" target="_blank" class="btn btn-sm btn-ghost">Abrir</a>
           </div>
         </div>
       </div>
@@ -193,21 +157,29 @@
       </form>
     </section>
 
-    <!-- Right Sidebar: Spotlight & Activity Feed -->
+    <!-- Right Sidebar: Multiplatform Polls & Activity Feed -->
     <aside class="panel sidebar-right">
       <div class="panel-header">
-        <h2>⭐ Destacado en OBS</h2>
-        <button id="btnClearSpotlight" class="btn btn-sm btn-ghost hidden">Quitar</button>
+        <h2>📊 Encuesta Multiplataforma</h2>
       </div>
-      <div id="spotlightPreview" class="spotlight-box">
-        <p class="helper-text">Haz clic en la ⭐ de cualquier mensaje del chat para mostrarlo en grande en OBS.</p>
+
+      <div id="pollPanel" class="poll-panel">
+        <form id="pollForm" class="poll-form">
+          <input id="pollQuestion" type="text" placeholder="Pregunta (ej: ¿Qué jugamos ahora?)" required />
+          <input id="pollOpt1" type="text" placeholder="Opción 1 (!1)" required />
+          <input id="pollOpt2" type="text" placeholder="Opción 2 (!2)" required />
+          <input id="pollOpt3" type="text" placeholder="Opción 3 (!3) — opcional" />
+          <input id="pollOpt4" type="text" placeholder="Opción 4 (!4) — opcional" />
+          <button type="submit" class="btn btn-primary btn-sm full">🚀 Iniciar encuesta</button>
+        </form>
+        <div id="pollLiveView" class="poll-live hidden"></div>
       </div>
 
       <div class="divider"></div>
 
       <div class="panel-header">
-        <h2>Actividad y Alertas</h2>
-        <span class="badge-pill">Subs · SuperChats · Raids</span>
+        <h2>Actividad reciente</h2>
+        <span class="badge-pill">Subs · SuperChats</span>
       </div>
       <div id="activityFeed" class="activity-feed">
         <p class="helper-text center">Sin eventos recientes todavía.</p>

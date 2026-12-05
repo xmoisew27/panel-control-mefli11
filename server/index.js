@@ -150,6 +150,23 @@ app.post('/api/spotlight', requireAuth, (req, res) => {
   res.json({ spotlight: result });
 });
 
+app.post('/api/poll/start', requireAuth, (req, res) => {
+  try {
+    const poll = chatManager.startPoll(req.body || {});
+    res.json({ poll });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/poll/end', requireAuth, (_req, res) => {
+  res.json({ poll: chatManager.endPoll() });
+});
+
+app.post('/api/poll/clear', requireAuth, (_req, res) => {
+  res.json({ poll: chatManager.clearPoll() });
+});
+
 app.post('/api/chat/clear', requireAuth, (_req, res) => {
   chatManager.clearMessages();
   res.json({ ok: true });
@@ -167,6 +184,10 @@ app.get('/overlay', (_req, res) => {
 
 app.get('/spotlight', (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, 'spotlight.html'));
+});
+
+app.get('/poll', (_req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'poll.html'));
 });
 
 // Static assets
@@ -200,12 +221,13 @@ wss.on('connection', (ws, req) => {
 
   // Send initial snapshot
   const snap = chatManager.getSnapshot();
-  if (role === 'overlay' || role === 'spotlight') {
+  if (role === 'overlay' || role === 'spotlight' || role === 'poll') {
     ws.send(JSON.stringify({
       type: 'init',
       data: {
         messages: snap.messages.slice(-40),
         spotlight: snap.spotlight,
+        poll: snap.poll,
         overlay: snap.config.overlay,
       },
     }));
@@ -219,8 +241,8 @@ chatManager.on('broadcast', (event) => {
   const payload = JSON.stringify(event);
   for (const client of wss.clients) {
     if (client.readyState !== 1) continue;
-    if ((client.role === 'overlay' || client.role === 'spotlight') &&
-        !['chat_message', 'spotlight', 'chat_cleared', 'config_updated'].includes(event.type)) {
+    if ((client.role === 'overlay' || client.role === 'spotlight' || client.role === 'poll') &&
+        !['chat_message', 'spotlight', 'poll_update', 'chat_cleared', 'config_updated'].includes(event.type)) {
       continue;
     }
     client.send(payload);

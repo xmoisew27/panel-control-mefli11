@@ -35,7 +35,7 @@ const state = {
   statuses: {},
   messages: [],
   activity: [],
-  spotlight: null,
+  poll: null,
   metrics: { totalViewers: null, messagesPerMinute: 0, messageCounts: {} },
   activeFilter: 'all',
   searchQuery: '',
@@ -154,8 +154,6 @@ const chatFeed = $('chatFeed');
 const chatEmpty = $('chatEmpty');
 const activityFeed = $('activityFeed');
 const platformCards = $('platformCards');
-const spotlightPreview = $('spotlightPreview');
-const btnClearSpotlight = $('btnClearSpotlight');
 const btnScrollBottom = $('btnScrollBottom');
 
 document.documentElement.style.setProperty('--chat-font-size', `${state.fontSize}px`);
@@ -236,24 +234,22 @@ function createMessageElement(msg) {
     ? `<span class="msg-amount">${escapeHtml(msg.highlightAmount)}</span>`
     : '';
 
+  const firstHtml = msg.isFirstMessage
+    ? '<span class="msg-first-badge" title="Primer mensaje en esta sesión">1er msg</span>'
+    : '';
+
   const platLabel = PLATFORM_LABELS[msg.sourceId] || msg.sourceLabel || msg.platform;
   const authorColor = msg.authorColor || '#e2e8f0';
 
   div.innerHTML = `
     <span class="msg-time">${formatTime(msg.timestamp)}</span>
     <span class="plat-tag plat-${escapeHtml(msg.sourceId)}">${escapeHtml(platLabel)}</span>
+    ${firstHtml}
     ${badgesHtml}
     <span class="msg-author" style="color:${escapeHtml(authorColor)}">${escapeHtml(msg.author)}:</span>
     ${amountHtml}
     <span class="msg-text">${renderMessageParts(msg.parts, msg.text)}</span>
-    <div class="msg-actions">
-      <button class="msg-action-btn" data-spotlight="${escapeHtml(msg.id)}" title="Destacar este mensaje en OBS">⭐ OBS</button>
-    </div>
   `;
-
-  div.querySelector('[data-spotlight]')?.addEventListener('click', () => {
-    setSpotlight(msg.id);
-  });
 
   return div;
 }
@@ -320,33 +316,47 @@ function scrollToBottom() {
 function renderPlatforms() {
   const order = ['twitch', 'youtube_h', 'youtube_v', 'kick', 'tiktok'];
   platformCards.innerHTML = '';
-  let activeCount = 0;
+  let liveCount = 0;
 
   for (const id of order) {
     const st = state.statuses[id];
     if (!st) continue;
-    if (st.status === 'connected') activeCount++;
 
-    const dotClass =
-      st.status === 'connected' ? 'dot-ok' :
-      st.status === 'connecting' ? 'dot-warn' :
-      st.status === 'error' ? 'dot-err' : 'dot-off';
+    // Determine real LIVE vs Offline state (no error spam when streamer is simply offline!)
+    const isYt = id === 'youtube_h' || id === 'youtube_v';
+    const isLive =
+      (isYt && st.status === 'connected') ||
+      (!isYt && st.status === 'connected' && st.meta?.live === true);
 
-    const statusText =
-      st.status === 'connected' ? 'Conectado' :
-      st.status === 'connecting' ? 'Conectando...' :
-      st.status === 'error' ? 'Error' :
-      st.meta?.upcoming ? 'Próximamente' : 'Desconectado';
+    if (isLive) liveCount++;
 
-    const detail = st.meta?.channel
-      ? `@${st.meta.channel}`
-      : st.meta?.title
+    let dotClass = 'dot-off';
+    let badgeText = 'No está en live';
+
+    if (st.meta?.upcoming) {
+      dotClass = 'dot-off';
+      badgeText = 'Próximamente';
+    } else if (isLive) {
+      dotClass = 'dot-ok';
+      badgeText = typeof st.viewers === 'number' ? `EN LIVE · 👁️ ${st.viewers}` : 'EN LIVE';
+    } else if (st.status === 'connecting') {
+      dotClass = 'dot-warn';
+      badgeText = 'Comprobando...';
+    } else if (st.status === 'error') {
+      dotClass = 'dot-err';
+      badgeText = 'Error';
+    } else {
+      dotClass = 'dot-off';
+      badgeText = 'No está en live';
+    }
+
+    const detail = st.meta?.title
       ? st.meta.title
-      : st.meta?.videoId
-      ? `ID: ${st.meta.videoId}`
-      : st.meta?.note || 'Sin configurar';
-
-    const viewersText = typeof st.viewers === 'number' ? `👁️ ${st.viewers}` : '';
+      : st.meta?.channel
+      ? `@${st.meta.channel}`
+      : isYt
+      ? (isLive ? `ID: ${st.meta?.videoId || ''}` : 'Esperando directo...')
+      : st.meta?.note || 'En espera';
 
     const card = document.createElement('div');
     card.className = 'platform-card';
@@ -358,25 +368,16 @@ function renderPlatforms() {
           <span class="dot ${dotClass}"></span>
           <span>${escapeHtml(st.label)}</span>
         </div>
-        <span class="platform-viewers">${escapeHtml(viewersText || statusText)}</span>
+        <span class="platform-viewers">${escapeHtml(badgeText)}</span>
       </div>
       <div class="platform-meta" title="${escapeHtml(detail)}">${escapeHtml(detail)}</div>
-      ${st.error ? `<div class="platform-err">${escapeHtml(st.error)}</div>` : ''}
-      ${id !== 'tiktok' ? `
-        <div class="platform-card-actions">
-          ${st.status === 'connected' || st.status === 'connecting'
-            ? `<button class="btn btn-sm btn-ghost" data-disc="${id}">Desconectar</button>`
-            : `<button class="btn btn-sm btn-ghost" data-conn="${id}">Conectar</button>`}
-        </div>
-      ` : ''}
+      ${st.error && st.status === 'error' ? `<div class="platform-err">${escapeHtml(st.error)}</div>` : ''}
     `;
 
-    card.querySelector('[data-conn]')?.addEventListener('click', () => reconnectAdapter(id));
-    card.querySelector('[data-disc]')?.addEventListener('click', () => disconnectAdapter(id));
     platformCards.appendChild(card);
   }
 
-  $('activeCount').textContent = `${activeCount}/4`;
+  $('activeCount').textContent = `${liveCount}/4`;
   updateMetricsUI();
 }
 
@@ -402,23 +403,55 @@ function renderActivity() {
     .join('');
 }
 
-function renderSpotlight() {
-  const s = state.spotlight;
-  if (!s) {
-    spotlightPreview.classList.remove('active');
-    btnClearSpotlight.classList.add('hidden');
-    spotlightPreview.innerHTML = '<p class="helper-text">Haz clic en la ⭐ de cualquier mensaje del chat para mostrarlo en grande en OBS.</p>';
+function renderPoll() {
+  const form = $('pollForm');
+  const liveView = $('pollLiveView');
+  if (!form || !liveView) return;
+  const p = state.poll;
+
+  if (!p) {
+    form.classList.remove('hidden');
+    liveView.classList.add('hidden');
     return;
   }
-  spotlightPreview.classList.add('active');
-  btnClearSpotlight.classList.remove('hidden');
-  spotlightPreview.innerHTML = `
-    <div style="margin-bottom:6px;">
-      <span class="plat-tag plat-${escapeHtml(s.sourceId)}">${escapeHtml(PLATFORM_LABELS[s.sourceId] || s.sourceLabel)}</span>
-      <strong style="color:${escapeHtml(s.authorColor || '#fff')}">${escapeHtml(s.author)}</strong>
+
+  form.classList.add('hidden');
+  liveView.classList.remove('hidden');
+  const total = p.totalVotes || 0;
+
+  const barsHtml = (p.options || []).map((o) => {
+    const pct = total > 0 ? Math.round((o.votes / total) * 100) : 0;
+    return `
+      <div class="poll-bar-wrap">
+        <div class="poll-bar-fill" style="width:${pct}%"></div>
+        <div class="poll-bar-row">
+          <span><strong>!${o.index}</strong> ${escapeHtml(o.label)}</span>
+          <span>${pct}% (${o.votes})</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  liveView.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <span class="badge-pill">${p.active ? '🟢 Activa · !1 !2 !3 !4' : '🏁 Finalizada'}</span>
+      <span class="helper-text"><strong>${total}</strong> votos</span>
     </div>
-    <div style="font-size:13.5px; line-height:1.4;">${renderMessageParts(s.parts, s.text)}</div>
+    <div class="poll-live-q">${escapeHtml(p.question)}</div>
+    ${barsHtml}
+    <div class="poll-live-actions">
+      ${p.active ? '<button id="btnEndPoll" class="btn btn-sm btn-ghost full">Finalizar</button>' : ''}
+      <button id="btnClearPoll" class="btn btn-sm btn-primary full">Nueva encuesta</button>
+    </div>
   `;
+
+  $('btnEndPoll')?.addEventListener('click', async () => {
+    await api('/api/poll/end', { method: 'POST' });
+  });
+  $('btnClearPoll')?.addEventListener('click', async () => {
+    await api('/api/poll/clear', { method: 'POST' });
+    $('pollForm').reset();
+  });
 }
 
 function updateChipCounts() {
@@ -443,10 +476,7 @@ function updateMetricsUI() {
 }
 
 function syncQuickInputsFromConfig() {
-  if (!state.config) return;
-  if ($('quickYtChannel')) $('quickYtChannel').value = state.config.youtube?.channelHandle || '';
-  $('quickYtH').value = state.config.youtube?.horizontalUrl || '';
-  $('quickYtV').value = state.config.youtube?.verticalUrl || '';
+  // Channel settings live inside Settings modal now
 }
 
 function populateSettingsForm() {
@@ -558,15 +588,14 @@ function connectWS() {
       state.statuses = d.statuses || {};
       state.messages = d.messages || [];
       state.activity = d.activity || [];
-      state.spotlight = d.spotlight || null;
+      state.poll = d.poll || null;
       state.metrics = d.metrics || state.metrics;
       if (d.channelAvatar) applyChannelAvatar(d.channelAvatar);
 
       renderPlatforms();
       renderAllMessages();
       renderActivity();
-      renderSpotlight();
-      syncQuickInputsFromConfig();
+      renderPoll();
       maybeRestoreLocalConfig(d.config);
       return;
     }
@@ -589,9 +618,9 @@ function connectWS() {
       return;
     }
 
-    if (packet.type === 'spotlight') {
-      state.spotlight = packet.data;
-      renderSpotlight();
+    if (packet.type === 'poll_update') {
+      state.poll = packet.data;
+      renderPoll();
       return;
     }
 
@@ -699,58 +728,24 @@ $('btnClearChat').addEventListener('click', async () => {
   showToast('Chat limpiado');
 });
 
-$('btnClearSpotlight').addEventListener('click', () => setSpotlight(null));
-
-// Quick YouTube Dual connect
-$('btnConnectYtH').addEventListener('click', async () => {
-  const url = $('quickYtH').value.trim();
+// Multiplatform Poll form
+$('pollForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const question = $('pollQuestion').value.trim();
+  const options = [
+    $('pollOpt1').value.trim(),
+    $('pollOpt2').value.trim(),
+    $('pollOpt3').value.trim(),
+    $('pollOpt4').value.trim(),
+  ].filter(Boolean);
   try {
-    await api('/api/adapters/youtube_h/connect', { method: 'POST', body: JSON.stringify({ url }) });
-    showToast('Conectando YouTube Horizontal...');
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
-$('btnConnectYtV').addEventListener('click', async () => {
-  const url = $('quickYtV').value.trim();
-  try {
-    await api('/api/adapters/youtube_v/connect', { method: 'POST', body: JSON.stringify({ url }) });
-    showToast('Conectando YouTube Vertical...');
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
-// Auto-discover both YouTube lives from channel URL
-$('btnAutoDiscoverYt').addEventListener('click', async () => {
-  const fb = $('discoverFeedback');
-  const handle = ($('quickYtChannel')?.value || state.config?.youtube?.channelHandle || '').trim();
-  if (!handle) {
-    showToast('Pega primero la URL del canal de YouTube (ej: https://youtube.com/@Mefli11)');
-    $('quickYtChannel')?.focus();
-    return;
-  }
-  fb.textContent = `Buscando directos activos en ${handle}...`;
-  fb.classList.remove('hidden');
-
-  try {
-    const { lives } = await api('/api/youtube/discover', {
+    await api('/api/poll/start', {
       method: 'POST',
-      body: JSON.stringify({ channel: handle, saveChannel: true }),
+      body: JSON.stringify({ question, options }),
     });
-    if (!lives || lives.length === 0) {
-      fb.textContent = 'Canal guardado. No hay directos activos ahora mismo — seguirá comprobando cada 45 s automáticamente.';
-      return;
-    }
-
-    const summary = lives
-      .map((l) => `${l.orientation === 'vertical' ? 'Vertical (9:16)' : 'Horizontal (16:9)'}`)
-      .join(' + ');
-    fb.textContent = `✅ Conectado automáticamente: ${summary}.`;
-    showToast(`YouTube conectado: ${summary}`);
+    showToast('📊 Encuesta iniciada — ¡a votar con !1, !2...!');
   } catch (err) {
-    fb.textContent = `Error: ${err.message}`;
+    showToast(err.message);
   }
 });
 
@@ -778,10 +773,10 @@ $('btnCopyOverlay').addEventListener('click', async () => {
   showToast('URL del Chat para OBS copiada');
 });
 
-$('btnCopySpotlight').addEventListener('click', async () => {
-  const url = `${location.origin}/spotlight`;
+$('btnCopyPoll')?.addEventListener('click', async () => {
+  const url = `${location.origin}/poll`;
   await navigator.clipboard.writeText(url);
-  showToast('URL del Mensaje Destacado para OBS copiada');
+  showToast('URL de Encuesta para OBS copiada');
 });
 
 // Topbar toggles
