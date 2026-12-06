@@ -127,6 +127,7 @@
 
     const feed = document.getElementById('feed');
     feed.style.fontSize = `${FONT_SIZE}px`;
+    const renderedIds = new Set();
 
     function esc(s) {
       return String(s ?? '')
@@ -147,6 +148,13 @@
     }
 
     function pushMessage(m) {
+      if (m.id && renderedIds.has(m.id)) return;
+      if (m.id) {
+        renderedIds.add(m.id);
+        if (renderedIds.size > 400) {
+          renderedIds.delete(renderedIds.values().next().value);
+        }
+      }
       const el = document.createElement('div');
       el.className = 'msg';
       if (m.highlightType) el.classList.add(`hl-${m.highlightType}`);
@@ -185,11 +193,13 @@
         try { p = JSON.parse(e.data); } catch { return; }
         if (p.type === 'init') {
           feed.innerHTML = '';
+          renderedIds.clear();
           (p.data.messages || []).slice(-MAX_MSGS).forEach(pushMessage);
         } else if (p.type === 'chat_message') {
           pushMessage(p.data);
         } else if (p.type === 'chat_cleared') {
           feed.innerHTML = '';
+          renderedIds.clear();
         }
       };
       ws.onclose = () => setTimeout(connect, 3000);

@@ -414,6 +414,7 @@ export class YouTubeAdapter extends BaseAdapter {
     });
     this.variant = variant;
     this.videoId = null;
+    this.lastVideoId = null;
     this.apiKey = null;
     this.clientVersion = '2.20250101.00.00';
     this.continuation = null;
@@ -439,9 +440,13 @@ export class YouTubeAdapter extends BaseAdapter {
     }
 
     this.config = { ...config, url: rawUrl, videoId };
+    const isSameVideo = this.lastVideoId === videoId;
     this.videoId = videoId;
+    this.lastVideoId = videoId;
     this.stopped = false;
-    this.seenIds.clear();
+    if (!isSameVideo) {
+      this.seenIds.clear();
+    }
     this.consecutiveErrors = 0;
     this.setStatus('connecting', null, { meta: { videoId, url: `https://www.youtube.com/watch?v=${videoId}` } });
 

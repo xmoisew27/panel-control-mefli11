@@ -14,6 +14,8 @@ export class ChatManager extends EventEmitter {
     super();
     this.config = loadConfig();
     this.messages = [];
+    this.seenMessageIds = new Set();
+    this.recentFingerprints = new Map(); // fingerprint -> timestamp
     this.activity = [];
     this.spotlight = null;
     this.channelAvatar = null;
@@ -203,6 +205,25 @@ export class ChatManager extends EventEmitter {
   }
 
   _onMessage(msg) {
+    // 0. Strict deduplication (prevents duplicates on YouTube continuation reload / reconnect)
+    if (msg.id) {
+      if (this.seenMessageIds.has(msg.id)) return;
+      this.seenMessageIds.add(msg.id);
+      if (this.seenMessageIds.size > 2000) {
+        const first = this.seenMessageIds.values().next().value;
+        this.seenMessageIds.delete(first);
+      }
+    }
+    const fpNow = Date.now();
+    const fp = `${msg.sourceId}|${msg.author}|${msg.text}`;
+    const lastFpTs = this.recentFingerprints.get(fp);
+    if (lastFpTs && fpNow - lastFpTs < 12_000) return;
+    this.recentFingerprints.set(fp, fpNow);
+    if (this.recentFingerprints.size > 500) {
+      const oldestKey = this.recentFingerprints.keys().next().value;
+      this.recentFingerprints.delete(oldestKey);
+    }
+
     // 1. Enrich with 7TV / BTTV / FFZ emotes
     msg.parts = this.emoteService.enrichParts(msg.parts);
 

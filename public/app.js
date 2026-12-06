@@ -314,6 +314,7 @@ function renderAllMessages() {
 }
 
 function appendMessage(msg) {
+  if (msg.id && state.messages.some((m) => m.id === msg.id)) return;
   state.messages.push(msg);
   if (state.messages.length > 350) state.messages.shift();
 
