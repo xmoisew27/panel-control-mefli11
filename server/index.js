@@ -5,6 +5,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { ChatManager } from './ChatManager.js';
 import { discoverYouTubeLives } from './adapters/YouTubeAdapter.js';
+import { loadCalendar, saveCalendar } from './calendarStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -15,6 +16,7 @@ const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 const chatManager = new ChatManager();
+let calendarItems = loadCalendar();
 
 // Auth middleware for dashboard APIs (if ACCESS_PIN is configured)
 function requireAuth(req, res, next) {
@@ -193,6 +195,49 @@ app.post('/api/chat/clear', requireAuth, (_req, res) => {
 app.post('/api/demo/simulate', requireAuth, (_req, res) => {
   chatManager.simulateDemo();
   res.json({ ok: true });
+});
+
+// Content Calendar API (scheduled & upcoming Shorts/Videos with Drive preview links)
+app.get('/api/calendar', requireAuth, (_req, res) => {
+  res.json({ items: calendarItems });
+});
+
+app.post('/api/calendar', requireAuth, (req, res) => {
+  const body = req.body || {};
+  const title = String(body.title || '').trim();
+  const date = String(body.date || '').trim();
+  const time = String(body.time || '17:30').trim();
+  if (!title || !date) {
+    return res.status(400).json({ error: 'Indica al menos título y fecha (YYYY-MM-DD).' });
+  }
+  const id = String(body.id || `cal-${Date.now()}`).trim();
+  const item = {
+    id,
+    date,
+    time,
+    title,
+    status: String(body.status || 'programado').trim().toLowerCase(),
+    youtube: String(body.youtube || 'Pendiente').trim(),
+    tiktok: String(body.tiktok || 'Pendiente').trim(),
+    previewUrl: String(body.previewUrl || '').trim(),
+    youtubeUrl: String(body.youtubeUrl || '').trim(),
+    notes: String(body.notes || '').trim(),
+  };
+  const idx = calendarItems.findIndex((x) => x.id === id);
+  if (idx >= 0) {
+    calendarItems[idx] = item;
+  } else {
+    calendarItems.push(item);
+  }
+  calendarItems = saveCalendar(calendarItems);
+  chatManager.emit('broadcast', { type: 'calendar_update', data: calendarItems });
+  res.json({ item, items: calendarItems });
+});
+
+app.delete('/api/calendar/:id', requireAuth, (req, res) => {
+  calendarItems = saveCalendar(calendarItems.filter((x) => x.id !== req.params.id));
+  chatManager.emit('broadcast', { type: 'calendar_update', data: calendarItems });
+  res.json({ items: calendarItems });
 });
 
 // Clean overlay routes

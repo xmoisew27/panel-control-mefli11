@@ -69,6 +69,9 @@
       <button id="btnSummary" class="btn btn-ghost" title="Ver resumen del directo, comparativa por plataforma y momentazos">
         📊 Resumen
       </button>
+      <button id="btnCalendar" class="btn btn-ghost" title="Ver calendario de vídeos programados y enlaces para verlos antes de subir">
+        📅 Calendario
+      </button>
       <div class="tts-group">
         <button id="btnTts" class="btn btn-ghost" title="Leer el chat en voz alta con la voz de Enrique (Twitch)">
           🔇 Enrique: OFF
@@ -322,6 +325,69 @@
       <div class="modal-footer" style="padding: 12px 20px; border-top: 1px solid var(--border);">
         <button id="btnResetSession" class="btn btn-ghost">🔄 Reiniciar sesión</button>
         <button id="btnCopySummary" class="btn btn-primary">📋 Copiar resumen y momentazos</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Upload Calendar Modal -->
+  <div id="calendarModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h2>📅 Calendario de Subidas — Mefli11</h2>
+        <button id="btnCloseCalendar" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <details id="calAddDetails" class="cal-add-box">
+          <summary>➕ Añadir vídeo al calendario</summary>
+          <form id="calendarForm" class="cal-form">
+            <div class="grid-2">
+              <div class="field">
+                <label for="calDate">Fecha</label>
+                <input id="calDate" type="date" required />
+              </div>
+              <div class="field">
+                <label for="calTime">Hora</label>
+                <input id="calTime" type="time" value="17:30" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="calTitle">Título del vídeo</label>
+              <input id="calTitle" type="text" placeholder="Ej: Así robamos el Banco Sinfrontera en GTA VI 🔥" required />
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="calPreviewUrl">Enlace para ver el vídeo (Drive / vista previa)</label>
+                <input id="calPreviewUrl" type="url" placeholder="https://drive.google.com/file/d/..." />
+              </div>
+              <div class="field">
+                <label for="calStatus">Estado</label>
+                <select id="calStatus">
+                  <option value="programado">Programado</option>
+                  <option value="pendiente">Listo para revisar / sin subir</option>
+                  <option value="publicado">Publicado</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="calYt">YouTube Shorts</label>
+                <input id="calYt" type="text" value="Programado" />
+              </div>
+              <div class="field">
+                <label for="calTt">TikTok</label>
+                <input id="calTt" type="text" value="Programado" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="calNotes">Notas (canción, pregunta, detalles)</label>
+              <input id="calNotes" type="text" placeholder="Opcional" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Guardar en calendario</button>
+          </form>
+        </details>
+        <div id="calendarList" class="cal-list">
+          <p class="helper-text">Cargando calendario...</p>
+        </div>
       </div>
     </div>
   </div>

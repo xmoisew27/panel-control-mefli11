@@ -1123,6 +1123,134 @@ $('settingsForm').addEventListener('submit', async (e) => {
   }
 });
 
+// Upload Calendar Modal
+function formatCalendarDay(isoDate) {
+  if (!isoDate) return 'Sin fecha';
+  try {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.round((dt - today) / 86400000);
+    const label = dt.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'short' });
+    if (diffDays === 0) return `🔥 HOY — ${label}`;
+    if (diffDays === 1) return `⏭️ MAÑANA — ${label}`;
+    if (diffDays === -1) return `Ayer — ${label}`;
+    return label;
+  } catch {
+    return isoDate;
+  }
+}
+
+function renderCalendar(items = []) {
+  const list = $('calendarList');
+  if (!list) return;
+  if (!items.length) {
+    list.innerHTML = '<p class="helper-text center">No hay vídeos en el calendario todavía.</p>';
+    return;
+  }
+  const byDay = new Map();
+  for (const item of items) {
+    const key = item.date || 'Sin fecha';
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(item);
+  }
+  let html = '';
+  for (const [day, dayItems] of byDay.entries()) {
+    const cards = dayItems.map((it) => {
+      const st = escapeHtml(it.status || 'programado');
+      const stLabel = st === 'publicado' ? 'Publicado' : st === 'pendiente' ? 'Sin subir' : 'Programado';
+      const watchBtn = it.previewUrl
+        ? `<a class="cal-watch-link" href="${escapeHtml(it.previewUrl)}" target="_blank" rel="noopener noreferrer" title="Abrir vídeo (funciona incluso antes de publicarse)">▶ Ver vídeo</a>`
+        : '';
+      const ytBtn = it.youtubeUrl && it.youtubeUrl !== it.previewUrl
+        ? `<a class="cal-yt-link" href="${escapeHtml(it.youtubeUrl)}" target="_blank" rel="noopener noreferrer">YT</a>`
+        : '';
+      return `
+        <div class="cal-card">
+          <div class="cal-card-main">
+            <div class="cal-card-top">
+              <span class="cal-time">🕒 ${escapeHtml(it.time || '--:--')}</span>
+              <span class="cal-status cal-status-${st}">${stLabel}</span>
+            </div>
+            <div class="cal-title">${escapeHtml(it.title)}</div>
+            <div class="cal-meta">
+              <span>📺 YT: <strong>${escapeHtml(it.youtube || '—')}</strong></span>
+              <span>🎵 TikTok: <strong>${escapeHtml(it.tiktok || '—')}</strong></span>
+              ${it.notes ? `<span>📝 ${escapeHtml(it.notes)}</span>` : ''}
+            </div>
+          </div>
+          <div class="cal-card-actions">
+            ${watchBtn}
+            ${ytBtn}
+            <button class="icon-btn" data-del-cal="${escapeHtml(it.id)}" title="Quitar del calendario">🗑️</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+    html += `
+      <div class="cal-day-group">
+        <div class="cal-day-title">${escapeHtml(formatCalendarDay(day))}</div>
+        ${cards}
+      </div>
+    `;
+  }
+  list.innerHTML = html;
+  list.querySelectorAll('[data-del-cal]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-del-cal');
+      if (!confirm('¿Quitar este vídeo del calendario?')) return;
+      try {
+        const res = await api(`/api/calendar/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        renderCalendar(res.items || []);
+        showToast('🗑️ Eliminado del calendario');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+}
+
+async function openCalendarModal() {
+  $('calendarModal').classList.remove('hidden');
+  try {
+    const res = await api('/api/calendar');
+    renderCalendar(res.items || []);
+  } catch (err) {
+    $('calendarList').innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+$('btnCalendar')?.addEventListener('click', openCalendarModal);
+$('btnCloseCalendar')?.addEventListener('click', () => $('calendarModal').classList.add('hidden'));
+$('calendarModal')?.addEventListener('click', (e) => {
+  if (e.target === $('calendarModal')) $('calendarModal').classList.add('hidden');
+});
+
+$('calendarForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = {
+    date: $('calDate').value,
+    time: $('calTime').value || '17:30',
+    title: $('calTitle').value.trim(),
+    previewUrl: $('calPreviewUrl').value.trim(),
+    status: $('calStatus').value,
+    youtube: $('calYt').value.trim() || 'Programado',
+    tiktok: $('calTt').value.trim() || 'Programado',
+    notes: $('calNotes').value.trim(),
+  };
+  try {
+    const res = await api('/api/calendar', { method: 'POST', body: JSON.stringify(payload) });
+    renderCalendar(res.items || []);
+    $('calendarForm').reset();
+    $('calTime').value = '17:30';
+    $('calAddDetails').open = false;
+    showToast('✅ Vídeo añadido al calendario');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
 // Boot
 async function boot() {
   try {
