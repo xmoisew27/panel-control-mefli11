@@ -736,8 +736,13 @@ $('pinForm').addEventListener('submit', async (e) => {
       $('pinError').classList.remove('hidden');
       return;
     }
+    const data = await res.json();
     state.pin = pin;
     localStorage.setItem(STORAGE_PIN_KEY, pin);
+    if (data.role) {
+      localStorage.setItem(STORAGE_TEAM_AUTHOR, data.role);
+      if ($('teamChatAuthor')) $('teamChatAuthor').value = data.role;
+    }
     closePinPrompt();
     connectWS();
   } catch {

@@ -12,6 +12,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 const PORT = Number(process.env.PORT || 7860);
 const ACCESS_PIN = (process.env.ACCESS_PIN ?? '110400').trim();
+const EDITOR_PIN = (process.env.EDITOR_PIN ?? '2727').trim();
+
+function resolvePinRole(rawPin) {
+  const pin = String(rawPin || '').trim();
+  if (!ACCESS_PIN && !EDITOR_PIN) return 'Mefli';
+  if (ACCESS_PIN && pin === ACCESS_PIN) return 'Mefli';
+  if (EDITOR_PIN && pin === EDITOR_PIN) return 'Editor';
+  return null;
+}
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -20,11 +29,15 @@ const chatManager = new ChatManager();
 let calendarItems = loadCalendar();
 let workspace = loadWorkspace();
 
-// Auth middleware for dashboard APIs (if ACCESS_PIN is configured)
+// Auth middleware for dashboard APIs (accepts Mefli PIN or Editor PIN)
 function requireAuth(req, res, next) {
-  if (!ACCESS_PIN) return next();
+  if (!ACCESS_PIN && !EDITOR_PIN) return next();
   const provided = req.headers['x-access-pin'] || req.query.pin || '';
-  if (String(provided).trim() === ACCESS_PIN) return next();
+  const role = resolvePinRole(provided);
+  if (role) {
+    req.userRole = role;
+    return next();
+  }
   return res.status(401).json({ error: 'PIN de acceso incorrecto o requerido.' });
 }
 
@@ -70,12 +83,12 @@ app.get('/api/tts', requireAuth, async (req, res) => {
 
 // Verify PIN
 app.post('/api/auth/verify', (req, res) => {
-  if (!ACCESS_PIN) {
-    return res.json({ ok: true, authRequired: false });
+  if (!ACCESS_PIN && !EDITOR_PIN) {
+    return res.json({ ok: true, authRequired: false, role: 'Mefli' });
   }
-  const pin = String(req.body?.pin || '').trim();
-  if (pin === ACCESS_PIN) {
-    return res.json({ ok: true, authRequired: true });
+  const role = resolvePinRole(req.body?.pin);
+  if (role) {
+    return res.json({ ok: true, authRequired: true, role });
   }
   return res.status(401).json({ ok: false, error: 'PIN incorrecto' });
 });
@@ -344,7 +357,7 @@ wss.on('connection', (ws, req) => {
   const role = url.searchParams.get('role') || 'dashboard';
   const pin = (url.searchParams.get('pin') || '').trim();
 
-  if (role === 'dashboard' && ACCESS_PIN && pin !== ACCESS_PIN) {
+  if (role === 'dashboard' && (ACCESS_PIN || EDITOR_PIN) && !resolvePinRole(pin)) {
     ws.send(JSON.stringify({ type: 'auth_required' }));
     ws.close(4001, 'Unauthorized');
     return;
