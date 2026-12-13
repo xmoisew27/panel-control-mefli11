@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws';
 import { ChatManager } from './ChatManager.js';
 import { discoverYouTubeLives } from './adapters/YouTubeAdapter.js';
 import { loadCalendar, saveCalendar } from './calendarStore.js';
+import { loadWorkspace, saveWorkspace, VALID_COLUMNS } from './workspaceStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -17,6 +18,7 @@ app.use(express.json({ limit: '1mb' }));
 
 const chatManager = new ChatManager();
 let calendarItems = loadCalendar();
+let workspace = loadWorkspace();
 
 // Auth middleware for dashboard APIs (if ACCESS_PIN is configured)
 function requireAuth(req, res, next) {
@@ -238,6 +240,79 @@ app.delete('/api/calendar/:id', requireAuth, (req, res) => {
   calendarItems = saveCalendar(calendarItems.filter((x) => x.id !== req.params.id));
   chatManager.emit('broadcast', { type: 'calendar_update', data: calendarItems });
   res.json({ items: calendarItems });
+});
+
+// Trello-style Channel Board + Internal Team Chat API
+app.get('/api/workspace', requireAuth, (_req, res) => {
+  res.json(workspace);
+});
+
+app.post('/api/workspace/tasks', requireAuth, (req, res) => {
+  const body = req.body || {};
+  const title = String(body.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Escribe un título para la tarea.' });
+  const column = VALID_COLUMNS.includes(body.column) ? body.column : 'todo';
+  const id = String(body.id || `task-${Date.now()}`).trim();
+  const task = {
+    id,
+    column,
+    title,
+    tag: String(body.tag || 'Short').trim(),
+    assignee: String(body.assignee || 'Editor').trim(),
+    link: String(body.link || '').trim(),
+    createdAt: body.createdAt || Date.now(),
+  };
+  const idx = workspace.tasks.findIndex((t) => t.id === id);
+  if (idx >= 0) {
+    workspace.tasks[idx] = { ...workspace.tasks[idx], ...task };
+  } else {
+    workspace.tasks.unshift(task);
+  }
+  workspace = saveWorkspace(workspace);
+  chatManager.emit('broadcast', { type: 'workspace_update', data: workspace });
+  res.json({ task, workspace });
+});
+
+app.patch('/api/workspace/tasks/:id', requireAuth, (req, res) => {
+  const idx = workspace.tasks.findIndex((t) => t.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Tarea no encontrada.' });
+  const body = req.body || {};
+  const current = workspace.tasks[idx];
+  workspace.tasks[idx] = {
+    ...current,
+    column: VALID_COLUMNS.includes(body.column) ? body.column : current.column,
+    title: body.title !== undefined ? String(body.title).trim() || current.title : current.title,
+    tag: body.tag !== undefined ? String(body.tag).trim() : current.tag,
+    assignee: body.assignee !== undefined ? String(body.assignee).trim() : current.assignee,
+    link: body.link !== undefined ? String(body.link).trim() : current.link,
+  };
+  workspace = saveWorkspace(workspace);
+  chatManager.emit('broadcast', { type: 'workspace_update', data: workspace });
+  res.json({ task: workspace.tasks[idx], workspace });
+});
+
+app.delete('/api/workspace/tasks/:id', requireAuth, (req, res) => {
+  workspace.tasks = workspace.tasks.filter((t) => t.id !== req.params.id);
+  workspace = saveWorkspace(workspace);
+  chatManager.emit('broadcast', { type: 'workspace_update', data: workspace });
+  res.json({ workspace });
+});
+
+app.post('/api/workspace/chat', requireAuth, (req, res) => {
+  const body = req.body || {};
+  const text = String(body.text || '').trim().slice(0, 600);
+  const author = String(body.author || 'Mefli').trim().slice(0, 30);
+  if (!text) return res.status(400).json({ error: 'El mensaje está vacío.' });
+  const msg = {
+    id: `tmsg-${Date.now()}`,
+    author,
+    text,
+    timestamp: Date.now(),
+  };
+  workspace.chat.push(msg);
+  workspace = saveWorkspace(workspace);
+  chatManager.emit('broadcast', { type: 'workspace_update', data: workspace });
+  res.json({ message: msg, workspace });
 });
 
 // Clean overlay routes

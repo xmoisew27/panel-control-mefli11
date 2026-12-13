@@ -694,6 +694,21 @@ function connectWS() {
     if (packet.type === 'chat_cleared') {
       state.messages = [];
       renderAllMessages();
+      return;
+    }
+
+    if (packet.type === 'calendar_update') {
+      if (!$('calendarModal')?.classList.contains('hidden')) {
+        renderCalendar(packet.data || []);
+      }
+      return;
+    }
+
+    if (packet.type === 'workspace_update') {
+      state.workspace = packet.data;
+      if (!$('workspaceModal')?.classList.contains('hidden')) {
+        renderWorkspace(packet.data);
+      }
     }
   });
 
@@ -1246,6 +1261,186 @@ $('calendarForm')?.addEventListener('submit', async (e) => {
     $('calTime').value = '17:30';
     $('calAddDetails').open = false;
     showToast('✅ Vídeo añadido al calendario');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Trello-style Channel Board + Internal Team Chat
+const COL_ORDER = ['todo', 'doing', 'review', 'done'];
+const STORAGE_TEAM_AUTHOR = 'mefli_team_author';
+
+if ($('teamChatAuthor')) {
+  const savedAuthor = localStorage.getItem(STORAGE_TEAM_AUTHOR);
+  if (savedAuthor) $('teamChatAuthor').value = savedAuthor;
+  $('teamChatAuthor').addEventListener('change', (e) => {
+    localStorage.setItem(STORAGE_TEAM_AUTHOR, e.target.value);
+  });
+}
+
+function renderWorkspace(ws) {
+  if (!ws) return;
+  const tasks = ws.tasks || [];
+  for (const col of COL_ORDER) {
+    const listEl = document.querySelector(`[data-col-list="${col}"]`);
+    const countEl = document.querySelector(`[data-col-count="${col}"]`);
+    const colTasks = tasks.filter((t) => t.column === col);
+    if (countEl) countEl.textContent = String(colTasks.length);
+    if (!listEl) continue;
+
+    const colIdx = COL_ORDER.indexOf(col);
+    listEl.innerHTML = colTasks.map((t) => {
+      const prevBtn = colIdx > 0
+        ? `<button class="k-mini-btn" data-move-task="${escapeHtml(t.id)}" data-move-to="${COL_ORDER[colIdx - 1]}" title="Mover atrás">←</button>`
+        : '';
+      const nextBtn = colIdx < COL_ORDER.length - 1
+        ? `<button class="k-mini-btn" data-move-task="${escapeHtml(t.id)}" data-move-to="${COL_ORDER[colIdx + 1]}" title="Mover adelante">→</button>`
+        : '';
+      const linkBtn = t.link
+        ? `<a class="k-mini-btn" href="${escapeHtml(t.link)}" target="_blank" rel="noopener noreferrer">▶ Ver</a>`
+        : '';
+      return `
+        <div class="k-card" draggable="true" data-task-id="${escapeHtml(t.id)}">
+          <div class="k-card-top">
+            <span class="k-tag k-tag-${escapeHtml(t.tag || 'Short')}">${escapeHtml(t.tag || 'Short')}</span>
+            <span class="k-assignee">${escapeHtml(t.assignee || 'Editor')}</span>
+          </div>
+          <div class="k-title">${escapeHtml(t.title)}</div>
+          <div class="k-actions">
+            <div class="k-move-btns">${prevBtn}${nextBtn}${linkBtn}</div>
+            <button class="k-mini-btn" data-del-task="${escapeHtml(t.id)}" title="Borrar tarea">🗑️</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // Wire buttons & drag-and-drop
+  document.querySelectorAll('[data-move-task]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-move-task');
+      const column = btn.getAttribute('data-move-to');
+      const res = await api(`/api/workspace/tasks/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ column }),
+      });
+      renderWorkspace(res.workspace);
+    });
+  });
+
+  document.querySelectorAll('[data-del-task]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-del-task');
+      if (!confirm('¿Borrar esta tarjeta?')) return;
+      const res = await api(`/api/workspace/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      renderWorkspace(res.workspace);
+    });
+  });
+
+  document.querySelectorAll('.k-card[draggable="true"]').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', card.getAttribute('data-task-id'));
+    });
+  });
+
+  // Render Team Chat
+  const feed = $('teamChatFeed');
+  if (feed) {
+    const msgs = ws.chat || [];
+    feed.innerHTML = msgs.map((m) => {
+      const tStr = new Date(m.timestamp || Date.now()).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+      const auth = escapeHtml(m.author || 'Equipo');
+      return `
+        <div class="t-msg">
+          <div class="t-msg-meta">
+            <span class="t-msg-author-${auth}">${auth}</span>
+            <span>${tStr}</span>
+          </div>
+          <div>${escapeHtml(m.text)}</div>
+        </div>
+      `;
+    }).join('');
+    feed.scrollTop = feed.scrollHeight;
+  }
+}
+
+document.querySelectorAll('.kanban-col').forEach((colEl) => {
+  colEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    colEl.classList.add('drag-over');
+  });
+  colEl.addEventListener('dragleave', () => colEl.classList.remove('drag-over'));
+  colEl.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    colEl.classList.remove('drag-over');
+    const id = e.dataTransfer.getData('text/plain');
+    const column = colEl.getAttribute('data-col');
+    if (!id || !column) return;
+    try {
+      const res = await api(`/api/workspace/tasks/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ column }),
+      });
+      renderWorkspace(res.workspace);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+async function openWorkspaceModal() {
+  $('workspaceModal').classList.remove('hidden');
+  try {
+    const ws = await api('/api/workspace');
+    state.workspace = ws;
+    renderWorkspace(ws);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+$('btnWorkspace')?.addEventListener('click', openWorkspaceModal);
+$('btnCloseWorkspace')?.addEventListener('click', () => $('workspaceModal').classList.add('hidden'));
+$('workspaceModal')?.addEventListener('click', (e) => {
+  if (e.target === $('workspaceModal')) $('workspaceModal').classList.add('hidden');
+});
+
+$('taskForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api('/api/workspace/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: $('taskTitle').value.trim(),
+        column: $('taskCol').value,
+        tag: $('taskTag').value,
+        assignee: $('taskAssignee').value,
+        link: $('taskLink').value.trim(),
+      }),
+    });
+    renderWorkspace(res.workspace);
+    $('taskTitle').value = '';
+    $('taskLink').value = '';
+    showToast('✅ Tarea añadida al tablero');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('teamChatForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('teamChatInput').value.trim();
+  if (!text) return;
+  try {
+    const res = await api('/api/workspace/chat', {
+      method: 'POST',
+      body: JSON.stringify({
+        author: $('teamChatAuthor')?.value || 'Mefli',
+        text,
+      }),
+    });
+    renderWorkspace(res.workspace);
+    $('teamChatInput').value = '';
   } catch (err) {
     showToast(err.message);
   }

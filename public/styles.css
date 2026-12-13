@@ -1202,6 +1202,221 @@ input:focus, select:focus {
   border-radius: 8px;
 }
 
+/* Trello Board + Team Chat Modal */
+.modal-card-board {
+  max-width: 1260px;
+  width: 96vw;
+  height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.board-modal-body {
+  display: grid;
+  grid-template-columns: 1fr 310px;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.board-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.task-quick-form {
+  display: grid;
+  grid-template-columns: 1.8fr auto auto auto 1.2fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.kanban-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.kanban-col {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  padding: 8px;
+}
+
+.kanban-col.drag-over {
+  border-color: var(--accent);
+  background: rgba(124, 58, 237, 0.12);
+}
+
+.kanban-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 800;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.kanban-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.k-card {
+  background: #0d101b;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: grab;
+}
+
+.k-card:active { cursor: grabbing; }
+
+.k-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.k-tag {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(124, 58, 237, 0.22);
+  color: #c4b5fd;
+}
+
+.k-tag-Urgente { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+.k-tag-Short { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+.k-tag-Objetivo { background: rgba(250, 204, 21, 0.2); color: #fde047; }
+.k-tag-Directo { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+
+.k-assignee {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.k-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+  line-height: 1.35;
+}
+
+.k-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.k-move-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.k-mini-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: #e2e8f0;
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.k-mini-btn:hover { background: rgba(255, 255, 255, 0.14); }
+
+.team-chat-panel {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.team-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.team-chat-feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.t-msg {
+  background: #0d101b;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.t-msg-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.t-msg-author-Mefli { color: #facc15; font-weight: 800; }
+.t-msg-author-Editor { color: #38bdf8; font-weight: 800; }
+
+.team-chat-form {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.team-chat-form input { flex: 1; min-width: 0; }
+
+@media (max-width: 1020px) {
+  .board-modal-body { grid-template-columns: 1fr; overflow-y: auto; }
+  .task-quick-form { grid-template-columns: 1fr 1fr; }
+  .kanban-board { grid-template-columns: 1fr 1fr; }
+  .team-chat-panel { min-height: 280px; }
+}
+
 .hidden { display: none !important; }
 
 /* Scrollbars */

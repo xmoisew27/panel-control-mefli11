@@ -72,6 +72,9 @@
       <button id="btnCalendar" class="btn btn-ghost" title="Ver calendario de vídeos programados y enlaces para verlos antes de subir">
         📅 Calendario
       </button>
+      <button id="btnWorkspace" class="btn btn-ghost" title="Tablero tipo Trello del canal y chat interno de equipo">
+        📋 Tablero
+      </button>
       <div class="tts-group">
         <button id="btnTts" class="btn btn-ghost" title="Leer el chat en voz alta con la voz de Enrique (Twitch)">
           🔇 Enrique: OFF
@@ -388,6 +391,77 @@
         <div id="calendarList" class="cal-list">
           <p class="helper-text">Cargando calendario...</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trello Board + Internal Team Chat Modal -->
+  <div id="workspaceModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-board">
+      <div class="modal-header">
+        <h2>📋 Tablero del Canal &amp; Chat de Equipo — Mefli11</h2>
+        <button id="btnCloseWorkspace" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body board-modal-body">
+        <div class="board-main">
+          <form id="taskForm" class="task-quick-form">
+            <input id="taskTitle" type="text" placeholder="Nueva tarea o idea (ej: Editar clip del helicóptero)..." required />
+            <select id="taskCol" title="Columna">
+              <option value="todo">💡 Ideas</option>
+              <option value="doing">🎬 En edición</option>
+              <option value="review">👀 Para revisar</option>
+              <option value="done">✅ Listo</option>
+            </select>
+            <select id="taskTag" title="Tipo">
+              <option value="Short">Short</option>
+              <option value="Vídeo">Vídeo</option>
+              <option value="Directo">Directo</option>
+              <option value="Canal">Canal</option>
+              <option value="Urgente">Urgente</option>
+            </select>
+            <select id="taskAssignee" title="Responsable">
+              <option value="Editor">Editor</option>
+              <option value="Mefli">Mefli</option>
+              <option value="Ambos">Ambos</option>
+            </select>
+            <input id="taskLink" type="url" placeholder="Enlace opcional (Drive / YouTube / clip)" />
+            <button type="submit" class="btn btn-primary btn-sm">➕ Añadir</button>
+          </form>
+
+          <div id="kanbanBoard" class="kanban-board">
+            <div class="kanban-col" data-col="todo">
+              <div class="kanban-col-head"><span>💡 Ideas / Por hacer</span><span class="chip-count" data-col-count="todo">0</span></div>
+              <div class="kanban-cards" data-col-list="todo"></div>
+            </div>
+            <div class="kanban-col" data-col="doing">
+              <div class="kanban-col-head"><span>🎬 En edición</span><span class="chip-count" data-col-count="doing">0</span></div>
+              <div class="kanban-cards" data-col-list="doing"></div>
+            </div>
+            <div class="kanban-col" data-col="review">
+              <div class="kanban-col-head"><span>👀 Para revisar</span><span class="chip-count" data-col-count="review">0</span></div>
+              <div class="kanban-cards" data-col-list="review"></div>
+            </div>
+            <div class="kanban-col" data-col="done">
+              <div class="kanban-col-head"><span>✅ Listo</span><span class="chip-count" data-col-count="done">0</span></div>
+              <div class="kanban-cards" data-col-list="done"></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="team-chat-panel">
+          <div class="team-chat-head">
+            <span>💬 Chat de equipo</span>
+            <select id="teamChatAuthor" title="Hablar como">
+              <option value="Mefli">Mefli</option>
+              <option value="Editor">Editor</option>
+            </select>
+          </div>
+          <div id="teamChatFeed" class="team-chat-feed"></div>
+          <form id="teamChatForm" class="team-chat-form">
+            <input id="teamChatInput" type="text" placeholder="Escribe un recado rápido..." autocomplete="off" required />
+            <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
+          </form>
+        </aside>
       </div>
     </div>
   </div>
